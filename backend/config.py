@@ -52,6 +52,10 @@ class Settings(BaseSettings):
     # Whisper
     whisper_model_name: str = "base"
 
+    # Affective ML / audEERING Emotion Analysis
+    emotion_model_id: str = "audeering/wav2vec2-large-robust-12-ft-emotion-msp-dim"
+    emotion_target_sample_rate: int = 16000
+
     # Technical Round (OpenRouter Nemotron / Ollama fallback, Redis, ChromaDB)
     openrouter_api_key: str = ""
     openrouter_base_url: str = "https://openrouter.ai/api/v1"

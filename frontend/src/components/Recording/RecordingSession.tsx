@@ -9,6 +9,8 @@ import TopicSpinner from "./TopicSpinner";
 import { useMediaRecorder } from "../../hooks/useMediaRecorder";
 import { useFaceTracking } from "../../hooks/useFaceTracking";
 import { useAnalyzeSession, useUploadSession } from "../../hooks/useSessions";
+import { useLiveTelemetryStream } from "../../hooks/useLiveTelemetryStream";
+import LiveConfidenceNeedle from "./LiveConfidenceNeedle";
 
 export default function RecordingSession() {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -36,6 +38,11 @@ export default function RecordingSession() {
     recorder.status === "recording" || recorder.status === "ready"
   );
 
+  const { liveTelemetry, isConnected, liveSessionId } = useLiveTelemetryStream({
+    stream: recorder.stream,
+    isRecording: recorder.status === "recording",
+  });
+
   const isUploading = uploadMutation.isPending || analyzeMutation.isPending;
 
   async function handleUpload() {
@@ -50,6 +57,7 @@ export default function RecordingSession() {
         roundMetadata: {
           persona: localStorage.getItem("verbaliq_preset_persona") || "Bar Raiser",
           target_wpm: Number(localStorage.getItem("verbaliq_preset_wpm") || 140),
+          live_session_id: liveSessionId,
         },
         videoBlob: recorder.videoBlob,
       });
@@ -96,6 +104,15 @@ export default function RecordingSession() {
               centered={faceState.centered}
             />
           ) : null}
+        </div>
+
+        {/* Live Confidence & Affective Telemetry Needle */}
+        <div className="mt-4">
+          <LiveConfidenceNeedle
+            telemetry={liveTelemetry}
+            isRecording={recorder.status === "recording"}
+            isConnected={isConnected}
+          />
         </div>
 
         <div className="mt-5">

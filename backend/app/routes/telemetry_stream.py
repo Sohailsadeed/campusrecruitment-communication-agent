@@ -202,3 +202,4 @@ async def get_session_emotion(session_id: int) -> Dict[str, Any]:
         "points_count": len(points),
         "timeline": points,
     }
+

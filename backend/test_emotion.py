@@ -127,3 +127,4 @@ if __name__ == "__main__":
     parser.add_argument("--audio", type=str, default=None, help="Path to a test .wav or .webm file")
     args = parser.parse_args()
     run_benchmark(args.audio)
+

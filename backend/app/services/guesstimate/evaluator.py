@@ -704,104 +704,41 @@ async def evaluate_guesstimate(
     approach_type: str = "top_down",
 ) -> Dict[str, Any]:
     """Evaluate candidate's guesstimate response using LLM qualitative reasoning and deterministic math."""
+    # Honest empty result: used when scoring fails or the answer is too short.
+    # No invented scores, estimates, ranges or praise (owner decision 2026-12-10: "Not scored, retry").
     default_fallback: Dict[str, Any] = {
-        "overall_score": 74,
-        "mece_score": 75,
-        "mece_feedback": "Structured formula breakdown provided with clear segmentation.",
-        "assumption_score": 72,
-        "assumption_feedback": "Assumptions were stated; continue to provide real-world proxies to defend baseline figures.",
-        "mental_math_score": 76,
-        "math_feedback": "Arithmetic articulated step-by-step with good numerical rounding.",
-        "sanity_check_score": 70,
-        "sanity_check_feedback": "Include an explicit reality check against national or per-capita benchmarks.",
-        "candidate_final_estimate": "Estimated based on candidate arithmetic.",
-        "plausible_industry_range": "Reasonable industry estimate",
-        "candidate_estimate_structured": {
-            "value": 1000000.0,
-            "unit": "units",
-            "period": "annual",
-            "geography": "target market",
-            "formatted_display": "1.0M units/year",
-        },
-        "plausible_range_structured": {
-            "min": 800000.0,
-            "max": 1400000.0,
-            "unit": "units",
-            "period": "annual",
-            "geography": "target market",
-            "benchmark_source": "Industry Market Benchmark",
-            "formatted_display": "800K - 1.4M units/year",
-        },
-        "model_approach_name": "Top-Down Demand-Side Breakdown",
-        "model_breakdown_steps": [
-            {"step_name": "Target Population / Market Size", "formula_or_proxy": "Total Relevant Demographic Pool", "estimated_value": "Baseline Pool"},
-            {"step_name": "Target Penetration Rate", "formula_or_proxy": "Urban / Income Bracket Filtering", "estimated_value": "~25% - 30%"},
-            {"step_name": "Usage & Frequency Multiplier", "formula_or_proxy": "Annual or Daily Volume per Consumer", "estimated_value": "Usage Benchmark"},
-            {"step_name": "Total Estimated Aggregate", "formula_or_proxy": "Multiplying segments out", "estimated_value": "Plausible Volume"},
-        ],
-        "candidate_branch_diagnostics": [
-            {
-                "branch_name": "Core Market Segmentation",
-                "status": "supported_mece",
-                "formula_or_proxy": "Demographic filtering by relevant cohort",
-                "estimated_value": "Primary Target Segment",
-                "evidence_rationale": "Candidate articulated an initial population segmentation step.",
-            },
-            {
-                "branch_name": "Usage Assumptions",
-                "status": "unsupported_proxy",
-                "formula_or_proxy": "Per-capita consumption rate",
-                "estimated_value": "Average Frequency",
-                "evidence_rationale": "Proxy assumed without explicit real-world justification.",
-            },
-        ],
-        "sensitivity_analysis": {
-            "status": "unavailable",
-            "driver_name": "Adoption Rate",
-            "explanation": "Provide an explicit algebraic equation to activate deterministic sensitivity modeling.",
-        },
-        "range_diagnostic": {
-            "status": "within_range",
-            "is_within_range": True,
-            "variance_percent": 0.0,
-            "unit_match": True,
-            "summary_label": "Within Plausible Consulting Band",
-            "diagnostic_note": "Candidate final estimate lands inside the plausible industry range.",
-        },
-        "scoring_weights": {
-            "mece": 0.35,
-            "assumption": 0.25,
-            "math": 0.20,
-            "sanity": 0.20,
-            "formula_display": "35% MECE + 25% Assumptions + 20% Math + 20% Sanity Check",
-        },
-        "strengths": [
-            "Clear verbal breakdown from high-level formula down to calculation.",
-            "Demonstrated willingness to articulate thought process out loud.",
-        ],
-        "weaknesses": [
-            "State explicit boundary conditions (geography, channel, timeframe) earlier.",
-            "Always conclude with a 15-second sanity check against a macro benchmark.",
-        ],
-        "ideal_verbal_script": (
-            f"To estimate {question.lower().replace('estimate', '').strip()}, I will use a top-down demand framework. "
-            "First, I'll segment the relevant population pool, apply targeted penetration rates based on income and geography, "
-            "and multiply by consumption frequency. Finally, I'll run a sanity check against total market capacity."
-        ),
-        "executive_summary": (
-            "Candidate presented a solid conceptual breakdown. With tighter MECE boundaries and an explicit reality check, "
-            "this response matches Tier-1 consulting placement standards."
-        ),
+        "evaluation_version": 2,
+        "evaluation_status": "not_scored",
+        "not_scored_reason": "scoring_failed",
+        "overall_score": None,
+        "mece_score": None,
+        "mece_feedback": "",
+        "assumption_score": None,
+        "assumption_feedback": "",
+        "mental_math_score": None,
+        "math_feedback": "",
+        "sanity_check_score": None,
+        "sanity_check_feedback": "",
+        "candidate_final_estimate": "",
+        "plausible_industry_range": "",
+        "candidate_estimate_structured": None,
+        "plausible_range_structured": None,
+        "model_approach_name": "",
+        "model_breakdown_steps": [],
+        "candidate_branch_diagnostics": [],
+        "sensitivity_analysis": None,
+        "range_diagnostic": None,
+        "strengths": [],
+        "weaknesses": [],
+        "ideal_verbal_script": "",
+        "executive_summary": "Not scored, retry. Scoring could not be completed for this take.",
     }
 
     if not candidate_answer or len(candidate_answer.strip()) < 15:
-        default_fallback["overall_score"] = 40
-        default_fallback["mece_score"] = 40
-        default_fallback["assumption_score"] = 40
-        default_fallback["mental_math_score"] = 40
-        default_fallback["sanity_check_score"] = 40
-        default_fallback["executive_summary"] = "Response was too brief to evaluate complete formula breakdown and mental math."
-        return default_fallback
+        too_short = dict(default_fallback)
+        too_short["not_scored_reason"] = "answer_too_short"
+        too_short["executive_summary"] = "Not scored, retry. The answer was too short to score."
+        return too_short
 
     try:
         chain = _guesstimate_prompt | _get_llm() | _guesstimate_parser
@@ -860,6 +797,7 @@ async def evaluate_guesstimate(
 
         return {
             "evaluation_version": 2,
+            "evaluation_status": "scored",
             "overall_score": deterministic_overall,
             "rubric_scores": {
                 "mece_score": mece,
@@ -899,5 +837,5 @@ async def evaluate_guesstimate(
             "executive_summary": str(result.get("executive_summary") or default_fallback["executive_summary"]),
         }
     except Exception as exc:
-        logger.warning("Guesstimate evaluation error: %s. Using structured fallback.", exc)
-        return default_fallback
+        logger.warning("Guesstimate evaluation error: %s. Returning not_scored result.", exc)
+        return dict(default_fallback)

@@ -81,7 +81,36 @@ export default function GuesstimateReport() {
   }
 
   const evaluation = data.evaluation;
-  const score = data.overall_score || evaluation?.overall_score || 0;
+  const notScored =
+    evaluation?.evaluation_status === "not_scored" ||
+    (data.is_complete && data.overall_score == null && evaluation?.overall_score == null);
+
+  if (notScored) {
+    const tooShort = evaluation?.not_scored_reason === "answer_too_short";
+    return (
+      <div className="flex-1 flex flex-col items-center justify-center min-h-[60vh] gap-4 px-4 text-center">
+        <div className="w-16 h-16 rounded-2xl bg-surface-container-high border border-outline-variant/40 text-outline flex items-center justify-center">
+          <span className="material-symbols-outlined text-[32px]">replay</span>
+        </div>
+        <h2 className="font-headline-md text-xl font-bold text-on-surface">Not scored, retry</h2>
+        <p className="text-sm text-on-surface-variant max-w-md">
+          {tooShort
+            ? "Your answer was too short to score. Try again and talk through your full breakdown out loud."
+            : "We couldn't score this take. Nothing was saved to your averages. Please try it again."}
+        </p>
+        {data.question && <p className="text-xs text-outline max-w-lg italic">"{data.question}"</p>}
+        <Link
+          to="/guesstimate"
+          className="px-5 py-2.5 rounded-lg bg-primary text-on-primary font-headline-sm text-xs font-semibold transition-colors flex items-center gap-2 mt-2"
+        >
+          <span className="material-symbols-outlined text-[18px]">replay</span>
+          <span>Retry</span>
+        </Link>
+      </div>
+    );
+  }
+
+  const score = data.overall_score ?? evaluation?.overall_score ?? 0;
 
   // Verdict calculation
   let verdict = { text: "Needs Structuring Rigor", color: "text-rose-400 bg-rose-500/10 border-rose-500/20" };
@@ -231,7 +260,7 @@ export default function GuesstimateReport() {
           </div>
 
           <p className="text-xs text-on-surface-variant leading-relaxed">
-            {evaluation?.executive_summary || "Guesstimate breakdown evaluated across MECE segmentation, proxy sanity, mental math flow, and reality checks."}
+            {evaluation?.executive_summary || ""}
           </p>
         </div>
 
@@ -245,11 +274,11 @@ export default function GuesstimateReport() {
                 MECE Structuring (35%)
               </span>
               <span className="font-label-numeric font-bold text-sm text-sky-400">
-                {evaluation?.mece_score ?? 75}/100
+                {evaluation?.mece_score ?? "—"}/100
               </span>
             </div>
             <p className="text-xs text-on-surface-variant leading-relaxed">
-              {evaluation?.mece_feedback || "Good formula equation."}
+              {evaluation?.mece_feedback || ""}
             </p>
           </div>
 
@@ -261,11 +290,11 @@ export default function GuesstimateReport() {
                 Assumption Sanity (25%)
               </span>
               <span className="font-label-numeric font-bold text-sm text-emerald-400">
-                {evaluation?.assumption_score ?? 75}/100
+                {evaluation?.assumption_score ?? "—"}/100
               </span>
             </div>
             <p className="text-xs text-on-surface-variant leading-relaxed">
-              {evaluation?.assumption_feedback || "Realistic demographic proxies."}
+              {evaluation?.assumption_feedback || ""}
             </p>
           </div>
 
@@ -277,11 +306,11 @@ export default function GuesstimateReport() {
                 Mental Math Flow (20%)
               </span>
               <span className="font-label-numeric font-bold text-sm text-orange-400">
-                {evaluation?.mental_math_score ?? 75}/100
+                {evaluation?.mental_math_score ?? "—"}/100
               </span>
             </div>
             <p className="text-xs text-on-surface-variant leading-relaxed">
-              {evaluation?.math_feedback || "Calculations stated clearly out loud."}
+              {evaluation?.math_feedback || ""}
             </p>
           </div>
 
@@ -293,11 +322,11 @@ export default function GuesstimateReport() {
                 Sanity Check &amp; Reality (20%)
               </span>
               <span className="font-label-numeric font-bold text-sm text-amber-400">
-                {evaluation?.sanity_check_score ?? 70}/100
+                {evaluation?.sanity_check_score ?? "—"}/100
               </span>
             </div>
             <p className="text-xs text-on-surface-variant leading-relaxed">
-              {evaluation?.sanity_check_feedback || "Tested against macro benchmark."}
+              {evaluation?.sanity_check_feedback || ""}
             </p>
           </div>
         </div>

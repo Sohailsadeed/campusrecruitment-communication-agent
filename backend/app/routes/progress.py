@@ -590,7 +590,11 @@ def get_placement_readiness(
     ).all()
     guesstimate_completed = [
         s for s in guesstimate_sessions
-        if s.overall_score is not None or (s.guesstimate_detail and s.guesstimate_detail.evaluation)
+        if s.overall_score is not None or (
+            s.guesstimate_detail
+            and isinstance(s.guesstimate_detail.evaluation, dict)
+            and s.guesstimate_detail.evaluation.get("evaluation_status") != "not_scored"
+        )
     ]
     latest_guess = guesstimate_completed[0] if guesstimate_completed else None
     latest_guess_eval = (
@@ -618,7 +622,7 @@ def get_placement_readiness(
         "completed_count": len(guesstimate_completed),
         "latest_attempt_at": latest_guess.created_at.isoformat() if latest_guess else None,
         "latest_session_id": latest_guess.id if latest_guess else None,
-        "status": "ready" if is_guess_ready else ("in_progress" if (latest_guess and len(guesstimate_completed) == 0) else ("developing" if latest_guess else "not_attempted")),
+        "status": "ready" if is_guess_ready else ("developing" if latest_guess else ("in_progress" if guesstimate_sessions else "not_attempted")),
         "primary_metric": {
             "label": "MECE Framework",
             "value": round(float(latest_guess_score), 1) if latest_guess_score is not None else None,

@@ -85,14 +85,17 @@ export interface SensitivityAnalysis {
 }
 
 export interface GuesstimateEvaluation {
-  overall_score: number;
-  mece_score: number;
+  /** "not_scored" when scoring failed or the answer was too short; scores are then null. */
+  evaluation_status?: "scored" | "not_scored";
+  not_scored_reason?: "scoring_failed" | "answer_too_short";
+  overall_score: number | null;
+  mece_score: number | null;
   mece_feedback: string;
-  assumption_score: number;
+  assumption_score: number | null;
   assumption_feedback: string;
-  mental_math_score: number;
+  mental_math_score: number | null;
   math_feedback: string;
-  sanity_check_score: number;
+  sanity_check_score: number | null;
   sanity_check_feedback: string;
   candidate_final_estimate?: string;
   plausible_industry_range?: string;
@@ -125,7 +128,7 @@ export interface GuesstimateSessionResponse {
   candidate_answer?: string;
   audio_url?: string;
   is_complete: boolean;
-  overall_score?: number;
+  overall_score?: number | null;
   evaluation?: GuesstimateEvaluation;
   created_at?: string;
 }

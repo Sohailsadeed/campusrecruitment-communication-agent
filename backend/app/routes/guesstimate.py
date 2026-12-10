@@ -156,7 +156,9 @@ async def submit_guesstimate_answer(
 
     # Update SessionModel
     session.status = "completed"
-    session.overall_score = float(eval_result.get("overall_score", 75))
+    raw_score = eval_result.get("overall_score")
+    # A not-scored take keeps overall_score NULL so averages and readiness skip it.
+    session.overall_score = float(raw_score) if raw_score is not None else None
     session.report = eval_result
 
     db.commit()

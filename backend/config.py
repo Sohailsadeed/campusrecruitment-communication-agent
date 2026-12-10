@@ -82,6 +82,17 @@ class Settings(BaseSettings):
     groq_base_url: str = "https://api.groq.com/openai/v1"
     groq_model: str = "openai/gpt-oss-20b"
 
+    # LiveKit (JAM v3 media path). MEDIA_TRANSPORT=livekit enables it; ws keeps v2.
+    media_transport: str = "ws"
+    livekit_url: str = "http://localhost:7880"          # server-side API
+    livekit_public_url: str = "ws://localhost:7880"     # what the browser connects to
+    livekit_api_key: str = ""
+    livekit_api_secret: str = ""
+    livekit_token_ttl_s: int = 600
+    livekit_record: bool = True
+    livekit_egress_dir: str = "/out"                    # path inside the egress container
+    livekit_egress_host_dir: Path = UPLOAD_DIR / "livekit"  # same folder as seen by the backend
+
     model_config = SettingsConfigDict(
         env_file=(BASE_DIR / ".env", ".env"),
         env_file_encoding="utf-8",

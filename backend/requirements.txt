@@ -53,3 +53,7 @@ transformers>=4.44.0,<4.47.0
 tokenizers>=0.20.0,<0.21.0
 mem0ai>=0.0.1
 pypdf>=4.0.0
+
+# JAM v3: LiveKit media path (token/webhook API + telemetry agent worker)
+livekit-api>=1.0
+livekit-agents>=1.2

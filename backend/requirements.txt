@@ -32,7 +32,7 @@ bcrypt==4.0.1
 # Note: numpy is constrained to <2.0.0 to guarantee MediaPipe and OpenCV compatibility
 numpy>=1.26.2,<2.0.0
 openai-whisper==20231117
-mediapipe==0.10.13
+mediapipe>=0.10.18,<0.11  # 0.10.13 has no py3.12 wheels
 opencv-python-headless==4.8.1.78
 ffmpeg-python==0.2.0
 edge-tts>=6.1.12

@@ -65,7 +65,10 @@ def _make_coach(session_id: int):
             llm = get_llm()
         except Exception:
             llm = None
-        return System1Coach(stt=get_stt(), llm=llm, topic=_session_topic(session_id))
+        window_s = float(os.getenv("JAM_SYSTEM1_WINDOW_S", "10"))
+        hop_s = float(os.getenv("JAM_SYSTEM1_HOP_S", "5"))
+        return System1Coach(stt=get_stt(), llm=llm, topic=_session_topic(session_id),
+                            window_s=window_s, hop_s=hop_s)
     except Exception as exc:
         logger.warning("system1 disabled: %s", exc)
         return None

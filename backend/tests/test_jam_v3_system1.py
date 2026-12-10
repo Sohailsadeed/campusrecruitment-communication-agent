@@ -83,3 +83,29 @@ def test_payload_fits_data_packet():
 
     c = System1Coach(stt=FakeSTT("word " * 40), llm=FakeLLM({"nudge": "y " * 30}))
     assert len(encode(c.step(tone(), 0.0))) < 1024
+
+
+def test_classify_scales_with_window():
+    assert classify(4, 10, 0, {}) == "keep_talking"  # 0.4 words/s
+    assert classify(24, 10, 0, {}) == "on_track"  # 144 wpm
+    assert classify(24, 10, 3, {}) == "fewer_fillers"  # 18/min
+    assert classify(24, 10, 2, {}) == "on_track"  # 12/min
+
+
+def test_sliding_window_uses_last_10s_and_one_stt_per_hop():
+    stt = FakeSTT("one two three four five six seven eight nine ten eleven twelve")
+    c = System1Coach(stt=stt, llm=None, window_s=10, hop_s=5)
+    first = c.step(tone(), 0.0)
+    assert first["start_sec"] == 0.0 and first["end_sec"] == 5.0 and first["words"] == 12
+    second = c.step(tone(), 5.0)
+    assert second["start_sec"] == 0.0 and second["end_sec"] == 10.0 and second["words"] == 24
+    assert second["wpm"] == 144 and second["state"] == "on_track"
+    third = c.step(tone(), 10.0)
+    assert third["start_sec"] == 5.0 and third["end_sec"] == 15.0 and third["words"] == 24
+    assert stt.calls == 3  # each hop is transcribed once, never re-billed
+
+
+def test_hop_drives_due():
+    c = System1Coach(stt=FakeSTT("x"), llm=None, window_s=10, hop_s=5)
+    c.push(tone(5))
+    assert c.due()

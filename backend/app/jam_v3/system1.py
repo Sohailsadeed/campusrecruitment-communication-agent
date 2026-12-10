@@ -1,6 +1,9 @@
-"""System-1 live coach (SPEC-006 live): one short nudge per 5 s window during a JAM.
+"""System-1 live coach (SPEC-006 live): one short nudge every hop (5 s) during a JAM.
 
-Each window: STT on the new 5 s of audio -> rule-based state (pace, fillers, silence, affect)
+Sliding window: every ``hop_s`` (default 5 s) the new audio is transcribed once, then the last
+``window_s`` (default 10 s) of text is judged. Env: JAM_SYSTEM1_WINDOW_S, JAM_SYSTEM1_HOP_S.
+
+Each hop: STT on the new audio -> rule-based state over the window (pace, fillers, silence, affect)
 -> optional LLM line for topic drift and wording. Rules decide the state so the HUD stays
 stable when the LLM is slow or down; the LLM only rewrites the nudge and flags off-topic.
 Published on data topic ``system1`` (separate from ``telemetry`` so v2 clients ignore it).
@@ -13,9 +16,10 @@ import re
 import tempfile
 import time
 import wave
+from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -25,6 +29,11 @@ logger = logging.getLogger(__name__)
 
 TOPIC = "system1"
 SR = 16000
+WINDOW_S = 10.0
+HOP_S = 5.0
+# Rate thresholds, so the rules mean the same thing at any window length.
+MIN_WORDS_PER_S = 0.4  # <= 2 words in 5 s, <= 4 in 10 s -> keep_talking
+FILLERS_PER_MIN = 18.0  # 2+ in 5 s, 3+ in 10 s -> fewer_fillers
 
 # state -> default nudge (shown when the LLM is off or fails)
 NUDGES: Dict[str, str] = {
@@ -37,11 +46,16 @@ NUDGES: Dict[str, str] = {
     "steady": "Breathe. Lower your pace and stay steady.",
 }
 
-SYSTEM_PROMPT = (
-    "You coach a student live during a 1-minute Just-A-Minute speech. You see the last 5 seconds. "
-    "Reply as JSON: {\"on_topic\": true|false, \"nudge\": \"<= 8 words, imperative, kind\"}. "
-    "Base the nudge on the given state unless the speech is off topic."
-)
+def system_prompt(window_s: float = WINDOW_S) -> str:
+    return (
+        "You coach a student live during a 1-minute Just-A-Minute speech. "
+        f"You see the last {window_s:g} seconds. "
+        "Reply as JSON: {\"on_topic\": true|false, \"nudge\": \"<= 8 words, imperative, kind\"}. "
+        "Base the nudge on the given state unless the speech is off topic."
+    )
+
+
+SYSTEM_PROMPT = system_prompt()
 
 
 def _wav_bytes(pcm: np.ndarray, sr: int = SR) -> bytes:
@@ -66,15 +80,15 @@ def count_fillers(text: str) -> int:
 
 
 def classify(words: int, dur_s: float, fillers: int, affect: Dict[str, Any]) -> str:
-    """Rule-based state for one window. Order = priority."""
+    """Rule-based state for one window of ``dur_s`` seconds. Order = priority."""
     if dur_s <= 0:
         return "keep_talking"
     wpm = words * 60.0 / dur_s
-    if words <= 2:
+    if words <= MIN_WORDS_PER_S * dur_s:
         return "keep_talking"
     if float(affect.get("nervousness", 0)) >= 70 and wpm > 170:
         return "steady"
-    if fillers >= 2:
+    if fillers * 60.0 / dur_s >= FILLERS_PER_MIN:
         return "fewer_fillers"
     if wpm > 185:
         return "slow_down"
@@ -88,13 +102,19 @@ class System1Coach:
     stt: Any  # SpeechToText: .transcribe(Path) -> Transcript
     llm: Optional[Any] = None  # JsonLLM: .complete_json(system, user) -> dict
     topic: str = ""
-    window_s: float = 5.0
+    window_s: float = WINDOW_S
+    hop_s: float = HOP_S
     use_llm: bool = True
     clock: Callable[[], float] = time.perf_counter
     _buf: List[np.ndarray] = field(default_factory=list)
     _n: int = 0
     _t: float = 0.0  # seconds of audio already scored
     _recent: List[str] = field(default_factory=list)
+    _hops: Deque[Tuple[float, float, str]] = field(default_factory=deque)  # (start, dur, text)
+
+    def __post_init__(self) -> None:
+        self.hop_s = max(1.0, float(self.hop_s))
+        self.window_s = max(self.hop_s, float(self.window_s))
 
     def push(self, pcm16k: np.ndarray) -> None:
         a = np.asarray(pcm16k, dtype=np.float32)
@@ -102,7 +122,7 @@ class System1Coach:
         self._n += a.size
 
     def due(self) -> bool:
-        return self._n >= int(self.window_s * SR)
+        return self._n >= int(self.hop_s * SR)
 
     def take(self) -> tuple[np.ndarray, float]:
         audio = np.concatenate(self._buf) if self._buf else np.zeros(0, np.float32)
@@ -117,28 +137,41 @@ class System1Coach:
             f.flush()
             return (self.stt.transcribe(Path(f.name)).text or "").strip()
 
+    def _window(self, start_s: float, dur: float, text: str) -> Tuple[float, float, str, str]:
+        """Add this hop, drop hops older than the window. Returns (start, dur, text, earlier)."""
+        self._hops.append((start_s, dur, text))
+        end = start_s + dur
+        dropped: List[str] = []
+        while self._hops and self._hops[0][0] < end - self.window_s - 1e-6:
+            dropped.append(self._hops.popleft()[2])
+        self._recent.extend(t for t in dropped if t)
+        w_start = self._hops[0][0]
+        w_text = " ".join(t for _, _, t in self._hops if t)
+        return w_start, end - w_start, w_text, " ".join(self._recent[-2:])
+
     def step(self, audio: np.ndarray, start_s: float, affect: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """Score one hop of new audio; the rules and the LLM see the whole window."""
         t0 = self.clock()
         affect = affect or {}
-        dur = audio.size / SR
+        hop_dur = audio.size / SR
         rms = float(np.sqrt(np.mean(audio ** 2))) if audio.size else 0.0
-        text = ""
+        hop_text = ""
         if rms > 0.003:  # skip STT on silence
             try:
-                text = self._transcribe(audio)
+                hop_text = self._transcribe(audio)
             except Exception as exc:
                 logger.warning("system1 stt failed: %s", exc)
+        w_start, dur, text, ctx = self._window(start_s, hop_dur, hop_text)
         words = len(text.split())
         fillers = count_fillers(text)
         state = classify(words, dur, fillers, affect)
         nudge = NUDGES[state]
         on_topic = True
         if self.use_llm and self.llm is not None and words >= 4:
-            ctx = " ".join(self._recent[-2:])
-            user = (f"Topic: {self.topic or 'unknown'}\nEarlier: {ctx}\nLast 5 s: {text}\n"
+            user = (f"Topic: {self.topic or 'unknown'}\nEarlier: {ctx}\nLast {dur:g} s: {text}\n"
                     f"State: {state} (wpm {round(words * 60 / max(dur, 0.1))}, fillers {fillers})")
             try:
-                out = self.llm.complete_json(SYSTEM_PROMPT, user)
+                out = self.llm.complete_json(system_prompt(self.window_s), user)
                 on_topic = bool(out.get("on_topic", True))
                 if not on_topic and self.topic:
                     state = "back_to_topic"
@@ -149,12 +182,10 @@ class System1Coach:
                     nudge = NUDGES[state]
             except Exception as exc:
                 logger.warning("system1 llm failed: %s", exc)
-        if text:
-            self._recent.append(text)
         return {
             "type": "system1",
-            "start_sec": round(start_s, 2),
-            "end_sec": round(start_s + dur, 2),
+            "start_sec": round(w_start, 2),
+            "end_sec": round(w_start + dur, 2),
             "words": words,
             "wpm": round(words * 60 / dur) if dur > 0 else 0,
             "fillers": fillers,

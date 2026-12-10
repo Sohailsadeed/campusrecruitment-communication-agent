@@ -12,7 +12,7 @@ export default function RecordingPage() {
           JAM Recording Studio
         </h1>
         <p className="text-on-surface-variant text-sm mt-1">
-          Spin a topic, take 10 seconds of prep, and speak uninterrupted for 60 seconds with live disfluency telemetry.
+          Spin a topic, gather your thoughts, and speak uninterrupted for 60 seconds with live disfluency telemetry.
         </p>
       </div>
       <RecordingSession />

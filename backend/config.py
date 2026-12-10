@@ -65,6 +65,23 @@ class Settings(BaseSettings):
     chroma_port: int = 8100
     resume_upload_dir: Path = UPLOAD_DIR / "resumes"
 
+    # ---- JAM v3 ---------------------------------------------------------------
+    # STT: sarvam (dev/test), crisper (prod), faster_whisper (CPU fallback), fake (CI)
+    stt_provider: str = "faster_whisper"
+    sarvam_api_key: str = ""
+    sarvam_stt_model: str = "saaras:v4"
+    sarvam_stt_mode: str = "verbatim"
+    sarvam_language_code: str = "en-IN"
+    sarvam_rate_per_minute: float = 60  # Starter tier
+    stt_cache_dir: Path = BASE_DIR / ".cache" / "stt"
+    crisper_model_id: str = "nyrahealth/CrisperWhisper"
+
+    # LLM for JAM v3 narrative: groq (dev), ollama (prod), openrouter
+    llm_provider: str = "ollama"
+    groq_api_key: str = ""
+    groq_base_url: str = "https://api.groq.com/openai/v1"
+    groq_model: str = "openai/gpt-oss-20b"
+
     model_config = SettingsConfigDict(
         env_file=(BASE_DIR / ".env", ".env"),
         env_file_encoding="utf-8",

@@ -32,8 +32,8 @@ class JamScore(Base):
     fluency: Mapped[float] = mapped_column(Float, nullable=False)
     pace: Mapped[float] = mapped_column(Float, nullable=False)
     pausing: Mapped[float] = mapped_column(Float, nullable=False)
-    prosody: Mapped[float] = mapped_column(Float, nullable=False)
-    confidence: Mapped[float] = mapped_column(Float, nullable=False)
+    prosody: Mapped[Optional[float]] = mapped_column(Float, nullable=True)  # null = not measured
+    confidence: Mapped[Optional[float]] = mapped_column(Float, nullable=True)  # null = not measured
     content: Mapped[float] = mapped_column(Float, nullable=False)
     overall: Mapped[float] = mapped_column(Float, nullable=False)
     legacy_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)

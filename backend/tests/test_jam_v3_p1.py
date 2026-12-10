@@ -147,3 +147,18 @@ def test_stutter_events_shown_and_lower_fluency():
     base = scorer.score(dict(s, stutter_count=0), window_metrics(WORDS, 600.0), [])["dimensions"]["fluency"]
     hit = scorer.score(s, window_metrics(WORDS, 600.0), [])["dimensions"]["fluency"]
     assert hit < base
+
+
+def test_unmeasured_affect_is_null_not_50():
+    s = session_metrics(WORDS, 600.0)
+    ws = window_metrics(WORDS, 600.0)
+    out = scorer.score(s, ws, [])
+    assert out["dimensions"]["prosody"] is None and out["dimensions"]["confidence"] is None
+    assert out["unmeasured"] == ["confidence", "prosody"] and out["weakest"] not in out["unmeasured"]
+    d = out["dimensions"]
+    exp = (0.2 * d["fluency"] + 0.15 * d["pace"] + 0.15 * d["pausing"] + 0.2 * d["content"]) / 0.7
+    assert abs(out["overall"] - round(exp, 1)) <= 0.1
+    # emotion model missing (prosody only): confidence stays null, prosody is scored
+    aff = [{"idx": w.idx, "is_speaking": True, "stability_score": 80, "mean_pitch_hz": 150} for w in ws]
+    out2 = scorer.score(s, ws, aff)
+    assert out2["dimensions"]["prosody"] is not None and out2["dimensions"]["confidence"] is None

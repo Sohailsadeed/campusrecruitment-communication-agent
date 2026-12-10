@@ -492,14 +492,14 @@ export default function AnalysisResults({ session }: AnalysisResultsProps) {
                         </span>
                       )}
                     </span>
-                    <span className={`font-label-numeric-sm text-xs font-bold ${item.val == null ? "text-outline animate-pulse" : "text-on-surface"}`}>
-                      {item.val == null ? "calculating…" : `${Math.round(item.val)} / 100`}
+                    <span className={`font-label-numeric-sm text-xs font-bold ${item.val == null ? `text-outline ${v3r ? "" : "animate-pulse"}` : "text-on-surface"}`}>
+                      {item.val == null ? (v3r ? "not measured" : "calculating…") : `${Math.round(item.val)} / 100`}
                     </span>
                   </div>
                   <div className="w-full h-1.5 rounded-full bg-surface-container-highest overflow-hidden">
                     <div
-                      className={`h-full ${item.color} rounded-full transition-all duration-700 ${item.val == null ? "animate-pulse" : ""}`}
-                      style={{ width: `${item.val ?? 30}%` }}
+                      className={`h-full ${item.color} rounded-full transition-all duration-700 ${item.val == null && !v3r ? "animate-pulse" : ""}`}
+                      style={{ width: `${item.val ?? (v3r ? 0 : 30)}%` }}
                     />
                   </div>
                 </div>

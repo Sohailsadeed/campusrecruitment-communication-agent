@@ -51,21 +51,34 @@ function trouble(w: JamV3Window): number {
   return Math.min(100, t);
 }
 
-/** One dimension tile; a missing value shows as "calculating" until the job scores it. */
-function DimCard({ label, value, children }: { label: string; value: number | null | undefined; children?: ReactNode }) {
-  const pending = value == null;
+/** One dimension tile; a missing value shows as "calculating" until the job scores it, and as
+ * "not measured" once the result is final (e.g. the affect model was unavailable). */
+function DimCard({ label, value, final = false, children }: { label: string; value: number | null | undefined; final?: boolean; children?: ReactNode }) {
+  const pending = value == null && !final;
+  if (value == null && final) {
+    return (
+      <div className="rounded-lg bg-surface-container p-4 flex flex-col gap-2">
+        <div className="flex justify-between text-sm">
+          <span className="text-on-surface font-semibold">{label}</span>
+          <span className="text-outline">not measured</span>
+        </div>
+        <div className="h-2 rounded-full bg-surface-container-highest" />
+        {children}
+      </div>
+    );
+  }
   return (
     <div className="rounded-lg bg-surface-container p-4 flex flex-col gap-2">
       <div className="flex justify-between text-sm">
         <span className="text-on-surface font-semibold">{label}</span>
         <span className={pending ? "text-outline animate-pulse" : "text-on-surface"}>
-          {pending ? "calculating…" : value.toFixed(0)}
+          {pending ? "calculating…" : value!.toFixed(0)}
         </span>
       </div>
       <div className="h-2 rounded-full bg-surface-container-highest overflow-hidden">
         <div
           className={`h-full transition-all duration-700 ${pending ? "w-1/3 animate-pulse bg-outline-variant/40" : tone(value)}`}
-          style={pending ? undefined : { width: `${Math.max(0, Math.min(100, value))}%` }}
+          style={pending ? undefined : { width: `${Math.max(0, Math.min(100, value!))}%` }}
         />
       </div>
       {children}
@@ -192,7 +205,7 @@ export default function JamV3Panel({ sessionId, expectV3, onUpdate }: Props) {
 
       <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
         {DIMS.map(({ key, label }) => (
-          <DimCard key={key} label={label} value={result.dimensions[key]}>
+          <DimCard key={key} label={label} value={result.dimensions[key]} final>
             {(result.evidence?.[key]?.length ?? 0) > 0 && (
               <div className="flex gap-1 flex-wrap">
                 {result.evidence![key]!.map((i) => (

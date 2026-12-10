@@ -88,6 +88,23 @@ def check_and_apply_migrations() -> None:
                 if "resume_name" not in user_cols:
                     conn.execute(text("ALTER TABLE users ADD COLUMN resume_name VARCHAR(255)"))
                 conn.commit()
+            # 3. jam_scores.prosody/confidence became nullable ("not measured" instead of a fake 50)
+            if "jam_scores" in table_names:
+                notnull = [c["name"] for c in inspector.get_columns("jam_scores")
+                           if c["name"] in ("prosody", "confidence") and not c.get("nullable", True)]
+                if notnull and engine.dialect.name == "sqlite":
+                    from app.models.jam_v3 import JamScore
+                    cols = ", ".join(c.name for c in JamScore.__table__.columns)
+                    conn.execute(text("ALTER TABLE jam_scores RENAME TO jam_scores_old"))
+                    conn.commit()
+                    JamScore.__table__.create(bind=conn)
+                    conn.execute(text(f"INSERT INTO jam_scores ({cols}) SELECT {cols} FROM jam_scores_old"))
+                    conn.execute(text("DROP TABLE jam_scores_old"))
+                    conn.commit()
+                elif notnull:
+                    for col in notnull:
+                        conn.execute(text(f"ALTER TABLE jam_scores ALTER COLUMN {col} DROP NOT NULL"))
+                    conn.commit()
         except Exception:
             # Table might not exist yet; Base.metadata.create_all handles initial creation
             pass

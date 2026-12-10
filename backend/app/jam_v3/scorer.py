@@ -9,8 +9,8 @@ from app.jam_v3.windows import WindowMetrics
 DIMENSIONS = ("fluency", "pace", "pausing", "prosody", "confidence", "content")
 
 
-def _clip(x: float) -> float:
-    return round(max(0.0, min(100.0, x)), 1)
+def _clip(x: Optional[float]) -> Optional[float]:
+    return None if x is None else round(max(0.0, min(100.0, x)), 1)
 
 
 def _worst(windows: Sequence[WindowMetrics], key, n: int = 3) -> List[int]:
@@ -34,15 +34,19 @@ def score(session: Dict[str, Any], windows: Sequence[WindowMetrics], affect: Seq
 
     pausing = 100 - 12 * session["freezes"] - 3 * session["hesitation_pauses"] - max(0, session["start_latency_s"] - 2) * 5
 
+    # Unmeasured is None ("not measured"), never a made-up 50: a window only counts when the
+    # affect model actually returned that value.
     spoken = [a for a in affect if a.get("is_speaking", True)]
-    if spoken:
-        stab = mean(a.get("stability_score", 80) for a in spoken)
-        pitch_sd = pstdev([a.get("mean_pitch_hz", 0) for a in spoken]) if len(spoken) > 1 else 0
+    prosody = confidence = None
+    stabs = [a["stability_score"] for a in spoken if a.get("stability_score") is not None]
+    if stabs:
+        pitches = [a["mean_pitch_hz"] for a in spoken if a.get("mean_pitch_hz")]
+        pitch_sd = pstdev(pitches) if len(pitches) > 1 else 0
         monotone_pen = max(0, 15 - pitch_sd) * 1.5  # very flat pitch across windows
-        prosody = stab - monotone_pen + 10
-        confidence = mean(a.get("confidence_score", 50) for a in spoken)
-    else:
-        prosody, confidence = 50.0, 50.0
+        prosody = mean(stabs) - monotone_pen + 10
+    confs = [a["confidence_score"] for a in spoken if a.get("confidence_score") is not None]
+    if confs:
+        confidence = mean(confs)
 
     content_score = float((content or {}).get("score", 0)) or (50 + 50 * min(1.0, session["mattr"] / 0.75))
 
@@ -54,14 +58,20 @@ def score(session: Dict[str, Any], windows: Sequence[WindowMetrics], affect: Seq
         "fluency": _worst(windows, lambda w: w.fillers + w.repeats),
         "pace": _worst(windows, lambda w: abs(w.wpm - 145) if w.n_words else 0),
         "pausing": _worst(windows, lambda w: w.longest_pause_s),
-        "prosody": [a["idx"] for a in sorted(spoken, key=lambda a: a.get("stability_score", 100))[:3]] if spoken else [],
-        "confidence": [a["idx"] for a in sorted(spoken, key=lambda a: a.get("confidence_score", 100))[:3]] if spoken else [],
+        "prosody": [a["idx"] for a in sorted((a for a in spoken if a.get("stability_score") is not None),
+                                              key=lambda a: a["stability_score"])[:3]] if prosody is not None else [],
+        "confidence": [a["idx"] for a in sorted((a for a in spoken if a.get("confidence_score") is not None),
+                                                 key=lambda a: a["confidence_score"])[:3]] if confidence is not None else [],
         "content": [],
     }
-    overall = _clip(0.2 * dims["fluency"] + 0.15 * dims["pace"] + 0.15 * dims["pausing"]
-                    + 0.15 * dims["prosody"] + 0.15 * dims["confidence"] + 0.2 * dims["content"])
+    # Overall re-weights over the dimensions that were measured, so a missing one neither drags it down
+    # nor props it up.
+    weights = {"fluency": 0.2, "pace": 0.15, "pausing": 0.15, "prosody": 0.15, "confidence": 0.15, "content": 0.2}
+    got = {k: w for k, w in weights.items() if dims[k] is not None}
+    overall = _clip(sum(w * dims[k] for k, w in got.items()) / sum(got.values()))
+    measured = {k: v for k, v in dims.items() if v is not None}
     return {"dimensions": dims, "overall": overall, "evidence": evidence,
-            "weakest": min(dims, key=dims.get)}
+            "weakest": min(measured, key=measured.get), "unmeasured": sorted(set(dims) - set(measured))}
 
 
 def legacy_score(session: Dict[str, Any]) -> Dict[str, Any]:

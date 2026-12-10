@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import sys
 from pathlib import Path
 
@@ -91,8 +92,13 @@ async def entrypoint(ctx: JobContext) -> None:
 
 
 def prewarm(proc) -> None:
-    _analyzers()  # load audEERING weights once per worker process
+    from app.jam_v3.warmup import warm_models
+
+    warm_models()  # weights + first CUDA inference, once per agent process
 
 
 if __name__ == "__main__":
-    cli.run_app(WorkerOptions(entrypoint_fnc=entrypoint, prewarm_fnc=prewarm, agent_name=AGENT_NAME))
+    # Each idle process holds its own copy of the model (~1.3 GB), so keep the pool small on an 8 GB GPU.
+    idle = int(os.getenv("JAM_AGENT_IDLE_PROCS", "1"))
+    cli.run_app(WorkerOptions(entrypoint_fnc=entrypoint, prewarm_fnc=prewarm, agent_name=AGENT_NAME,
+                              num_idle_processes=idle))

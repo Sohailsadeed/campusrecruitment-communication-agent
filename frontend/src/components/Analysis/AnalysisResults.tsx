@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import type { SessionDetail } from "../../types";
+import JamV3Panel from "./JamV3Panel";
 
 interface AnalysisResultsProps {
   session: SessionDetail;
@@ -271,6 +272,9 @@ export default function AnalysisResults({ session }: AnalysisResultsProps) {
           </button>
         </div>
       </div>
+
+      {/* JAM v3: six-dimension scores, narrative, window timeline (renders nothing for v2-only sessions) */}
+      <JamV3Panel sessionId={session.id} expectV3={import.meta.env.VITE_MEDIA_TRANSPORT === "livekit" && Boolean(session.round_metadata?.live_session_id)} />
 
       {/* Executive Summary Banner (Glassmorphic Bento Top) */}
       <div className="relative overflow-hidden rounded-xl bg-surface-container-low border border-outline-variant/30 shadow-xl p-6 sm:p-8 flex flex-col lg:flex-row gap-8 items-stretch justify-between">

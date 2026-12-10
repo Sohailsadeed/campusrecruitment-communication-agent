@@ -1,11 +1,19 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   getJamV3,
+  getJamV3Progress,
   getJamV3Windows,
   type JamDimension,
   type JamV3Result,
   type JamV3Window,
 } from "../../api/jamV3";
+
+export interface JamV3Update {
+  /** Every dimension scored so far (final once `result` is set). */
+  dimensions: Partial<Record<JamDimension, number>>;
+  result: JamV3Result | null;
+  windows: JamV3Window[];
+}
 
 const DIMS: { key: JamDimension; label: string }[] = [
   { key: "fluency", label: "Fluency" },
@@ -16,8 +24,14 @@ const DIMS: { key: JamDimension; label: string }[] = [
   { key: "content", label: "Content" },
 ];
 
-const POLL_MS = 3000;
-const POLL_LIMIT = 40; // ~2 min: the v3 job runs after the LiveKit egress file is written
+const POLL_MS = 1500;
+const POLL_LIMIT = 120; // ~3 min: the v3 job runs after the LiveKit egress file is written
+
+const STAGE_TEXT: Record<string, string> = {
+  started: "Listening to your recording…",
+  speech: "Checking your voice…",
+  voice: "Checking what you said…",
+};
 
 function tone(v: number | null | undefined): string {
   if (v == null) return "bg-surface-container-highest";
@@ -37,6 +51,28 @@ function trouble(w: JamV3Window): number {
   return Math.min(100, t);
 }
 
+/** One dimension tile; a missing value shows as "calculating" until the job scores it. */
+function DimCard({ label, value, children }: { label: string; value: number | null | undefined; children?: ReactNode }) {
+  const pending = value == null;
+  return (
+    <div className="rounded-lg bg-surface-container p-4 flex flex-col gap-2">
+      <div className="flex justify-between text-sm">
+        <span className="text-on-surface font-semibold">{label}</span>
+        <span className={pending ? "text-outline animate-pulse" : "text-on-surface"}>
+          {pending ? "calculating…" : value.toFixed(0)}
+        </span>
+      </div>
+      <div className="h-2 rounded-full bg-surface-container-highest overflow-hidden">
+        <div
+          className={`h-full transition-all duration-700 ${pending ? "w-1/3 animate-pulse bg-outline-variant/40" : tone(value)}`}
+          style={pending ? undefined : { width: `${Math.max(0, Math.min(100, value))}%` }}
+        />
+      </div>
+      {children}
+    </div>
+  );
+}
+
 function fmt(s: number): string {
   const m = Math.floor(s / 60);
   const r = Math.floor(s % 60);
@@ -47,11 +83,15 @@ interface Props {
   sessionId: number;
   /** True when the session was recorded over LiveKit, so a v3 result is expected and worth polling for. */
   expectV3: boolean;
+  /** Called on every poll with the dimensions scored so far, then once with the final result. */
+  onUpdate?: (u: JamV3Update) => void;
 }
 
-export default function JamV3Panel({ sessionId, expectV3 }: Props) {
+export default function JamV3Panel({ sessionId, expectV3, onUpdate }: Props) {
   const [result, setResult] = useState<JamV3Result | null>(null);
   const [windows, setWindows] = useState<JamV3Window[]>([]);
+  const [partial, setPartial] = useState<Partial<Record<JamDimension, number>>>({});
+  const [stage, setStage] = useState<string | null>(null);
   const [polls, setPolls] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
@@ -64,9 +104,24 @@ export default function JamV3Panel({ sessionId, expectV3 }: Props) {
         const r = await getJamV3(sessionId);
         if (cancelled) return;
         if (r) {
+          const ws = await getJamV3Windows(sessionId);
+          if (cancelled) return;
           setResult(r);
-          setWindows(await getJamV3Windows(sessionId));
+          setWindows(ws);
+          const dims = Object.fromEntries(
+            Object.entries(r.dimensions).filter(([, v]) => v != null)
+          ) as Partial<Record<JamDimension, number>>;
+          onUpdate?.({ dimensions: dims, result: r, windows: ws });
           return;
+        }
+        // Not final yet: show whatever dimensions the job has scored so far.
+        const p = expectV3 ? await getJamV3Progress(sessionId).catch(() => null) : null;
+        if (cancelled) return;
+        if (p) {
+          setPartial(p.dimensions ?? {});
+          setStage(p.stage);
+          onUpdate?.({ dimensions: p.dimensions ?? {}, result: null, windows: [] });
+          if (p.stage === "failed") return;
         }
         setPolls(n);
         if (expectV3 && n < POLL_LIMIT) timer = setTimeout(() => tick(n + 1), POLL_MS);
@@ -79,6 +134,8 @@ export default function JamV3Panel({ sessionId, expectV3 }: Props) {
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
+    // onUpdate is a callback from the parent; re-polling when it changes identity is not wanted.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId, expectV3]);
 
   const evidenceIdx = useMemo(() => {
@@ -91,13 +148,24 @@ export default function JamV3Panel({ sessionId, expectV3 }: Props) {
 
   if (!result) {
     if (!expectV3 || error) return null;
+    const status =
+      stage === "failed"
+        ? "We couldn't finish the analysis for this recording."
+        : polls >= POLL_LIMIT
+        ? "Your report is taking longer than usual. Refresh in a minute."
+        : STAGE_TEXT[stage ?? "started"] ?? "Analysing your speech…";
     return (
-      <div className="rounded-xl border border-outline-variant/30 bg-surface-container-low p-5 text-sm text-outline flex items-center gap-3">
-        <span className="w-2 h-2 rounded-full bg-tertiary animate-pulse" />
-        {polls < POLL_LIMIT
-          ? "JAM v3 deep analysis is running (word timing, 5 s windows, affect)…"
-          : "JAM v3 analysis hasn't finished yet. Refresh in a minute."}
-      </div>
+      <section className="rounded-xl border border-outline-variant/30 bg-surface-container-low shadow-xl p-6 sm:p-8 flex flex-col gap-5">
+        <div className="flex items-center gap-3 text-sm text-outline">
+          {stage !== "failed" && <span className="w-2 h-2 rounded-full bg-tertiary animate-pulse" />}
+          {status}
+        </div>
+        <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
+          {DIMS.map(({ key, label }) => (
+            <DimCard key={key} label={label} value={partial[key]} />
+          ))}
+        </div>
+      </section>
     );
   }
 
@@ -123,33 +191,23 @@ export default function JamV3Panel({ sessionId, expectV3 }: Props) {
       </div>
 
       <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
-        {DIMS.map(({ key, label }) => {
-          const v = result.dimensions[key];
-          return (
-            <div key={key} className="rounded-lg bg-surface-container p-4 flex flex-col gap-2">
-              <div className="flex justify-between text-sm">
-                <span className="text-on-surface font-semibold">{label}</span>
-                <span className="text-on-surface">{v == null ? "–" : v.toFixed(0)}</span>
+        {DIMS.map(({ key, label }) => (
+          <DimCard key={key} label={label} value={result.dimensions[key]}>
+            {(result.evidence?.[key]?.length ?? 0) > 0 && (
+              <div className="flex gap-1 flex-wrap">
+                {result.evidence![key]!.map((i) => (
+                  <button
+                    key={i}
+                    onClick={() => setSelected(i)}
+                    className="text-[10px] px-1.5 py-0.5 rounded bg-surface-container-high text-outline hover:text-on-surface"
+                  >
+                    w{i}
+                  </button>
+                ))}
               </div>
-              <div className="h-2 rounded-full bg-surface-container-highest overflow-hidden">
-                <div className={`h-full ${tone(v)}`} style={{ width: `${Math.max(0, Math.min(100, v ?? 0))}%` }} />
-              </div>
-              {(result.evidence?.[key]?.length ?? 0) > 0 && (
-                <div className="flex gap-1 flex-wrap">
-                  {result.evidence![key]!.map((i) => (
-                    <button
-                      key={i}
-                      onClick={() => setSelected(i)}
-                      className="text-[10px] px-1.5 py-0.5 rounded bg-surface-container-high text-outline hover:text-on-surface"
-                    >
-                      w{i}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          );
-        })}
+            )}
+          </DimCard>
+        ))}
       </div>
 
       {narrative && (

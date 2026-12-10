@@ -1,7 +1,26 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import type { SessionDetail } from "../../types";
-import JamV3Panel from "./JamV3Panel";
+import JamV3Panel, { type JamV3Update } from "./JamV3Panel";
+import type { JamDimension } from "../../api/jamV3";
+
+/** v3 dimensions in plain words for students, in the order the job scores them. */
+const V3_BARS: { key: JamDimension; label: string }[] = [
+  { key: "fluency", label: "Smooth speaking (fewer ums and repeats)" },
+  { key: "pace", label: "Speaking speed" },
+  { key: "pausing", label: "Pauses and freezes" },
+  { key: "prosody", label: "Voice variety" },
+  { key: "confidence", label: "Confidence" },
+  { key: "content", label: "Ideas and staying on topic" },
+];
+
+function mmss(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const r = Math.floor(sec % 60);
+  return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+}
+
+const HESITATION_SOUNDS = ["um", "uh", "umm", "uhh", "uhm", "hmm", "er", "erm", "ah", "mm", "eh"];
 
 interface AnalysisResultsProps {
   session: SessionDetail;
@@ -10,6 +29,7 @@ interface AnalysisResultsProps {
 export default function AnalysisResults({ session }: AnalysisResultsProps) {
   const [rewriteIdx, setRewriteIdx] = useState(0);
   const [isPlayingTTS, setIsPlayingTTS] = useState(false);
+  const [v3, setV3] = useState<JamV3Update | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   const report = session.report;
@@ -59,10 +79,15 @@ export default function AnalysisResults({ session }: AnalysisResultsProps) {
     };
   }, []);
 
-  const score = Math.round(session.overall_score || session.analysis?.clarity_score || 84);
-  const pace = Math.round(session.analysis?.speaking_pace || 140);
-  const fillersCount = session.analysis?.filler_words_count || 0;
-  const durationSec = Math.round(session.duration_seconds || 60);
+  // JAM v3 (LiveKit sessions) is the real measurement; v2 fields are the fallback. No invented defaults.
+  const v3r = v3?.result ?? null;
+  const v3m = v3r?.metrics ?? null;
+  const v3Dims = v3?.dimensions ?? {};
+  const hasV3 = Object.keys(v3Dims).length > 0;
+  const score = Math.round(v3r?.overall ?? session.overall_score ?? session.analysis?.clarity_score ?? 0);
+  const pace = Math.round(Number(v3m?.wpm ?? session.analysis?.speaking_pace ?? 0));
+  const fillersCount = Number(v3m?.filler_count ?? session.analysis?.filler_words_count ?? 0);
+  const durationSec = Math.round(Number(v3m?.duration_s ?? session.duration_seconds ?? 60));
   const mins = Math.floor(durationSec / 60);
   const secs = durationSec % 60;
   const timeFormatted = mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
@@ -70,26 +95,21 @@ export default function AnalysisResults({ session }: AnalysisResultsProps) {
   // Estimate spoken word density
   const wordCount = Math.round((pace / 60) * durationSec) || 140;
 
-  // Competencies (0-100)
-  const comp = report?.competencies || {
-    articulation: Math.min(96, Math.max(60, score + 4)),
-    structure: Math.min(94, Math.max(60, score + 1)),
-    technical_depth: Math.min(95, Math.max(65, score + 3)),
-    pacing: Math.min(94, Math.max(60, Math.round(92 - Math.abs(pace - 140) * 0.5))),
-    confidence: Math.min(95, Math.max(62, score)),
-    conciseness: Math.min(94, Math.max(55, 90 - fillersCount * 6)),
-  };
+  // Competency bars: v3 dimensions as each one is scored, else the v2 LLM competencies, else empty.
+  const comp = report?.competencies;
+  const bars: { label: string; val: number | null }[] = hasV3 || !comp
+    ? V3_BARS.map(({ key, label }) => ({ label, val: v3Dims[key] ?? null }))
+    : [
+        { label: "Articulation & Acoustic Clarity", val: comp.articulation },
+        { label: "Structure & Logic Flow", val: comp.structure },
+        { label: "Depth & Precision", val: comp.technical_depth },
+        { label: "Pacing & Pauses", val: comp.pacing },
+        { label: "Confidence & Assertive Tone", val: comp.confidence },
+        { label: "Conciseness", val: comp.conciseness },
+      ];
 
-  // Compute Radar Chart Points
-  // 6 axes: Articulation (top), Structure, Depth, Pacing, Confidence, Conciseness
-  const radarAxes = [
-    comp.articulation,
-    comp.structure,
-    comp.technical_depth,
-    comp.pacing,
-    comp.confidence,
-    comp.conciseness,
-  ];
+  // Radar: one axis per bar; a dimension not scored yet sits at the centre.
+  const radarAxes = bars.map((b) => b.val ?? 0);
 
   const radarPoints = radarAxes
     .map((val, i) => {
@@ -101,70 +121,64 @@ export default function AnalysisResults({ session }: AnalysisResultsProps) {
     })
     .join(" ");
 
-  // Rewrites with Guaranteed In-Context Timestamps and Grades
-  const rawRewrites = report?.rewrites && report.rewrites.length > 0 ? report.rewrites : [];
-  const fallbackRewrites = [
-    {
-      timestamp: "00:09",
-      original: "“So yeah, we basically had to rewrite the cache layer because it was like crashing constantly.”",
-      polish: "“To eliminate recurring latency spikes, we refactored the distributed cache layer using Redis clusters, reducing tail latency by 45%.”",
-      grade: "C-",
-      polish_grade: "A+",
-      tip: "Substitute emotional colloquialisms ('crashing constantly') with quantified architectural impact.",
-    },
-  ];
+  // Rewrites: v3 quotes the student's own sentences (checked against the transcript), else v2's.
+  type Rewrite = { timestamp: string; original: string; polish: string; tip: string; grade?: string; polish_grade?: string };
+  const v3Rewrites = v3r?.narrative?.rewrites ?? [];
+  const rewrites: Rewrite[] = v3Rewrites.length
+    ? v3Rewrites.map((r) => ({
+        timestamp: r.start_s != null ? mmss(r.start_s) : "",
+        original: `“${r.quote}”`,
+        polish: `“${r.better}”`,
+        tip: r.tip,
+      }))
+    : (hasV3 ? [] : report?.rewrites ?? []).map((rw: any) => ({
+        timestamp: (rw.timestamp || "").trim() === "00:00" ? "" : (rw.timestamp || "").trim(),
+        original: (rw.original || "").trim(),
+        polish: (rw.polish || "").trim(),
+        tip: (rw.tip || "").trim(),
+        grade: (rw.grade || "").trim(),
+        polish_grade: (rw.polish_grade || "").trim(),
+      }));
 
-  const rewrites = (rawRewrites.length ? rawRewrites : fallbackRewrites).map((rw: any, idx: number) => {
-    let ts = (rw.timestamp || "").trim();
-    if (!ts || ts === "00:00") {
-      const defaultSecs = 9 + idx * 19;
-      const mins = Math.floor(defaultSecs / 60);
-      const secs = defaultSecs % 60;
-      ts = `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
-    }
-    return {
-      ...rw,
-      timestamp: ts,
-      grade: (rw.grade || "").trim() || (idx % 2 === 0 ? "C-" : "D+"),
-      polish_grade: (rw.polish_grade || "").trim() || "A+",
-      tip: (rw.tip || "").trim() || "Anchor with specific metrics, decisive framing, and direct ownership phrasing.",
-      original: (rw.original || "").trim(),
-      polish: (rw.polish || "").trim(),
-    };
-  });
+  const currentRewrite: Rewrite | undefined = rewrites.length ? rewrites[rewriteIdx % rewrites.length] : undefined;
 
-  const currentRewrite = rewrites[rewriteIdx % rewrites.length];
+  // Speed over the minute: v3 windows (every other one, so they don't overlap), else v2's sparkline.
+  const v3Windows = v3?.windows ?? [];
+  const v3Spark = v3Windows
+    .filter((w) => w.idx % 2 === 0 && Number(w.metrics?.n_words ?? 0) > 0)
+    .map((w) => Math.round(Number(w.metrics.wpm ?? 0)));
+  const sparkline: number[] = v3Spark.length > 1 ? v3Spark : report?.cadence_sparkline ?? [];
 
-  // Cadence sparkline
-  const sparkline = report?.cadence_sparkline || [pace - 6, pace + 2, pace - 22, pace + 5, pace - 2];
-
-  // SVG Sparkline path
-  // 5 points across 100px width (0, 25, 50, 75, 100)
   // map WPM 90-180 to Y 50-10
   const sparklinePoints = sparkline.map((w, idx) => {
-    const x = idx * 25;
+    const x = sparkline.length > 1 ? Math.round((idx * 100) / (sparkline.length - 1)) : 50;
     const clamped = Math.min(180, Math.max(90, w));
     const y = Math.round(55 - ((clamped - 90) / 90) * 45);
     return { x, y, w };
   });
 
-  const sparklinePath = `M ${sparklinePoints.map((p) => `${p.x} ${p.y}`).join(" L ")}`;
+  const sparklinePath = sparklinePoints.length
+    ? `M ${sparklinePoints.map((p) => `${p.x} ${p.y}`).join(" L ")}`
+    : "";
 
-  // Mastery points & Drills
-  const masteryPoints = report?.mastery_points || [
-    { title: "Decisive Tradeoff Framing", description: "Directly framed key architectural considerations and alternatives." },
-    { title: "Executive Ownership Voice", description: "Used direct leadership presence without relying on passive qualifiers." },
-    { title: "Active Breath Management", description: `Preserved steady acoustic flow (${pace} WPM) under speaking pressure.` },
-  ];
+  // Strengths and next steps come from the coach's read of this talk; nothing is shown if there is none.
+  const v3Narr = v3r?.narrative ?? null;
+  const masteryPoints: { title: string; description: string }[] = v3Narr
+    ? v3Narr.strengths.map((t) => ({ title: t, description: "" }))
+    : hasV3
+    ? []
+    : report?.mastery_points ?? [];
 
-  const drills = report?.curated_drills || [
-    { title: "Conciseness Squeezer Drill", desc: "Condense 2-min answers into 45s", duration: "8 mins", icon: "timer" },
-    { title: "Filler Word Elimination", desc: "Real-time visual and cadence pacing", duration: "7 mins", icon: "bolt" },
-  ];
+  const drills: { title: string; desc: string; duration?: string; icon?: string }[] = v3Narr
+    ? v3Narr.improvements.map((i) => ({ title: i.issue || `Work on ${i.dimension}`, desc: i.drill, icon: "bolt" }))
+    : hasV3
+    ? []
+    : report?.curated_drills ?? [];
 
-  // Determine Hire Readiness
-  const verdictText = score >= 82 ? "Strong Hire Readiness" : score >= 70 ? "Promising Candidate" : "Developing Articulation";
-  const percentile = score >= 85 ? "Top 8th Percentile" : score >= 75 ? "Top 20th Percentile" : "Top 40th Percentile";
+  // Plain verdict from the real score; no made-up percentile.
+  const hasScore = score > 0;
+  const verdictText = !hasScore ? "Scoring…" : score >= 80 ? "Strong performance" : score >= 65 ? "Good, with clear next steps" : "Keep practising";
+  const percentile = "";
 
   // Acoustic Prosody & Physical Soundwave Signals (Decoupled from video)
   const prosody = report?.prosody;
@@ -172,7 +186,7 @@ export default function AnalysisResults({ session }: AnalysisResultsProps) {
   const prosodyFeedback = prosody?.prosody_feedback || (pace >= 125 && pace <= 165 ? "Optimal executive speaking cadence" : pace < 125 ? "Measured acoustic tempo with deliberate pauses" : "Accelerated speech pace detected");
 
   // Dynamic Extraction of Actual Detected Fillers and Repetitions
-  const rawFillerList = session.analysis?.filler_words_list || {};
+  const rawFillerList: Record<string, any> = v3m?.fillers ?? session.analysis?.filler_words_list ?? {};
   const jamData = rawFillerList._jam || {};
 
   const detectedFillers: { word: string; count: number; category: string }[] = [];
@@ -181,16 +195,14 @@ export default function AnalysisResults({ session }: AnalysisResultsProps) {
       detectedFillers.push({
         word: key,
         count: val,
-        category: ["um", "uh", "umm", "uhh", "hmm", "er", "ah"].includes(key.toLowerCase())
-          ? "Hesitation Sound"
-          : "Colloquial Filler",
+        category: HESITATION_SOUNDS.includes(key.toLowerCase()) ? "Hesitation sound" : "Filler phrase",
       });
     }
   });
 
-  // Cross-reference with filler_timeline
+  // Cross-reference with filler_timeline (v2 only; v3 counts come from its own transcript)
   const timelineCounts: Record<string, number> = {};
-  report?.filler_timeline?.forEach((item) => {
+  (v3m ? [] : report?.filler_timeline ?? []).forEach((item) => {
     if (item.word) {
       const w = item.word.toLowerCase();
       timelineCounts[w] = (timelineCounts[w] || 0) + 1;
@@ -203,9 +215,7 @@ export default function AnalysisResults({ session }: AnalysisResultsProps) {
       detectedFillers.push({
         word,
         count,
-        category: ["um", "uh", "umm", "uhh", "hmm", "er", "ah"].includes(word)
-          ? "Hesitation Sound"
-          : "Colloquial Filler",
+        category: HESITATION_SOUNDS.includes(word) ? "Hesitation sound" : "Filler phrase",
       });
     } else if (existing.count < count) {
       existing.count = count;
@@ -214,6 +224,18 @@ export default function AnalysisResults({ session }: AnalysisResultsProps) {
   detectedFillers.sort((a, b) => b.count - a.count);
 
   // Extract circular content repetitions
+  // Where fillers happened: v3 windows (non-overlapping ones), else v2's timeline.
+  const fillerMarks: { timestamp_sec: number; timestamp_label: string; word: string; level?: string }[] = v3Windows.length
+    ? v3Windows
+        .filter((w) => w.idx % 2 === 0 && Number(w.metrics?.fillers ?? 0) > 0)
+        .map((w) => ({
+          timestamp_sec: (w.start_s + w.end_s) / 2,
+          timestamp_label: mmss(w.start_s),
+          word: `${w.metrics.fillers} filler${Number(w.metrics.fillers) === 1 ? "" : "s"}`,
+          level: Number(w.metrics.fillers) >= 2 ? "error" : undefined,
+        }))
+    : report?.filler_timeline ?? [];
+
   const repeatedWordsMap = (jamData.repeated_words || session.round_metadata?.repeated_words || {}) as Record<string, number>;
   const commonStopwords = new Set([
     "with", "and", "the", "that", "this", "for", "from", "they", "them",
@@ -274,7 +296,11 @@ export default function AnalysisResults({ session }: AnalysisResultsProps) {
       </div>
 
       {/* JAM v3: six-dimension scores, narrative, window timeline (renders nothing for v2-only sessions) */}
-      <JamV3Panel sessionId={session.id} expectV3={import.meta.env.VITE_MEDIA_TRANSPORT === "livekit" && Boolean(session.round_metadata?.live_session_id)} />
+      <JamV3Panel
+        sessionId={session.id}
+        expectV3={import.meta.env.VITE_MEDIA_TRANSPORT === "livekit" && Boolean(session.round_metadata?.live_session_id)}
+        onUpdate={setV3}
+      />
 
       {/* Executive Summary Banner (Glassmorphic Bento Top) */}
       <div className="relative overflow-hidden rounded-xl bg-surface-container-low border border-outline-variant/30 shadow-xl p-6 sm:p-8 flex flex-col lg:flex-row gap-8 items-stretch justify-between">
@@ -325,12 +351,20 @@ export default function AnalysisResults({ session }: AnalysisResultsProps) {
               <span className="px-2.5 py-1 rounded-full bg-tertiary/15 text-tertiary font-label-caps text-[10px] uppercase tracking-wider font-bold">
                 {verdictText}
               </span>
-              <span className="px-2.5 py-1 rounded-full bg-secondary-container/20 text-secondary font-label-numeric-sm text-[11px] font-semibold">
-                {percentile}
-              </span>
+              {percentile && (
+                <span className="px-2.5 py-1 rounded-full bg-secondary-container/20 text-secondary font-label-numeric-sm text-[11px] font-semibold">
+                  {percentile}
+                </span>
+              )}
             </div>
             <h2 className="font-headline-md text-xl sm:text-2xl text-on-surface font-bold">
-              {score >= 80 ? "Exceptional Technical Precision & Calm Delivery" : "Solid Grounding with Room for Cadence Polish"}
+              {v3Narr?.summary
+                ? v3Narr.summary.split(/(?<=\.)\s/)[0]
+                : !hasScore
+                ? "Your report is being prepared"
+                : score >= 80
+                ? "Clear, steady and confident"
+                : "A good base with a few things to fix"}
             </h2>
             <p className="font-body-md text-xs sm:text-sm text-on-surface-variant max-w-xl leading-relaxed">
               {report?.feedback_content || session.feedback[0]?.content || "Candidate demonstrated disciplined delivery. Speech cadence remained focused with clear structural clarity."}
@@ -408,7 +442,7 @@ export default function AnalysisResults({ session }: AnalysisResultsProps) {
                 <span className="w-2 h-2 rounded-full bg-primary" /> Candidate
               </span>
               <span className="flex items-center gap-1.5 font-label-numeric-sm text-xs text-outline font-medium">
-                <span className="w-2 h-2 rounded-full bg-outline" /> L6 Staff Target
+                <span className="w-2 h-2 rounded-full bg-outline" /> Target
               </span>
             </div>
           </div>
@@ -440,14 +474,11 @@ export default function AnalysisResults({ session }: AnalysisResultsProps) {
 
             {/* Discrete Stacked Competency Bars */}
             <div className="md:col-span-7 flex flex-col gap-3">
-              {[
-                { label: "Articulation & Acoustic Clarity", val: comp.articulation, color: "bg-tertiary" },
-                { label: "Structure & STAR Logic Flow", val: comp.structure, color: "bg-primary" },
-                { label: "Technical Depth & Precision", val: comp.technical_depth, color: "bg-tertiary" },
-                { label: "Pacing & Strategic Pauses", val: comp.pacing, color: "bg-secondary" },
-                { label: "Confidence & Assertive Tone", val: comp.confidence, color: "bg-primary" },
-                { label: "Conciseness (Low Fluff)", val: comp.conciseness, color: comp.conciseness < 80 ? "bg-error" : "bg-tertiary", attention: comp.conciseness < 80 },
-              ].map((item) => (
+              {bars.map((b) => ({
+                ...b,
+                color: b.val == null ? "bg-outline-variant/40" : b.val < 60 ? "bg-error" : b.val < 80 ? "bg-primary" : "bg-tertiary",
+                attention: b.val != null && b.val < 60,
+              })).map((item) => (
                 <div key={item.label} className="flex flex-col gap-1">
                   <div className="flex justify-between items-center text-xs">
                     <span className="text-on-surface font-medium flex items-center gap-1.5">
@@ -458,10 +489,15 @@ export default function AnalysisResults({ session }: AnalysisResultsProps) {
                         </span>
                       )}
                     </span>
-                    <span className="font-label-numeric-sm text-xs font-bold text-on-surface">{item.val} / 100</span>
+                    <span className={`font-label-numeric-sm text-xs font-bold ${item.val == null ? "text-outline animate-pulse" : "text-on-surface"}`}>
+                      {item.val == null ? "calculating…" : `${Math.round(item.val)} / 100`}
+                    </span>
                   </div>
                   <div className="w-full h-1.5 rounded-full bg-surface-container-highest overflow-hidden">
-                    <div className={`h-full ${item.color} rounded-full transition-all duration-700`} style={{ width: `${item.val}%` }} />
+                    <div
+                      className={`h-full ${item.color} rounded-full transition-all duration-700 ${item.val == null ? "animate-pulse" : ""}`}
+                      style={{ width: `${item.val ?? 30}%` }}
+                    />
                   </div>
                 </div>
               ))}
@@ -471,9 +507,11 @@ export default function AnalysisResults({ session }: AnalysisResultsProps) {
           <div className="p-3.5 rounded-lg bg-surface-container flex items-start gap-3">
             <span className="material-symbols-outlined text-[20px] text-secondary shrink-0 mt-0.5">psychology</span>
             <div className="flex flex-col">
-              <span className="text-xs font-semibold text-on-surface">Psychometric Cognitive Assessment</span>
+              <span className="text-xs font-semibold text-on-surface">{v3Narr ? "Coach's summary" : "Psychometric Cognitive Assessment"}</span>
               <span className="text-xs text-on-surface-variant mt-0.5 leading-relaxed">
-                {report?.congruence?.analysis
+                {v3Narr?.summary
+                  ? v3Narr.summary
+                  : report?.congruence?.analysis
                   ? report.congruence.analysis
                   : fillersCount === 0
                   ? `Exceptional cognitive flow maintained across ${durationSec}s. Spoke at a steady ${pace} WPM with zero hesitation disfluencies.`
@@ -553,8 +591,8 @@ export default function AnalysisResults({ session }: AnalysisResultsProps) {
                 <span>{timeFormatted}</span>
               </div>
               <div className="relative w-full h-5 bg-surface-container rounded-lg overflow-hidden flex items-center px-2">
-                {report?.filler_timeline && report.filler_timeline.length > 0 ? (
-                  report.filler_timeline.map((item, idx) => {
+                {fillerMarks.length > 0 ? (
+                  fillerMarks.map((item, idx) => {
                     const pct = Math.min(94, Math.max(3, (item.timestamp_sec / Math.max(1, durationSec)) * 100));
                     return (
                       <div
@@ -569,7 +607,7 @@ export default function AnalysisResults({ session }: AnalysisResultsProps) {
                   })
                 ) : (
                   <div className="w-full text-center text-[10px] text-tertiary font-medium">
-                    Zero filler disfluencies on timeline
+                    No fillers. Nice!
                   </div>
                 )}
               </div>
@@ -584,7 +622,7 @@ export default function AnalysisResults({ session }: AnalysisResultsProps) {
                 <span className="font-label-caps text-[10px] uppercase text-outline font-semibold">Cadence Stability</span>
                 <h3 className="font-headline-sm text-base text-on-surface font-bold">Pacing &amp; WPM Trajectory</h3>
               </div>
-              <span className="font-label-numeric text-xs text-secondary font-bold">Avg {pace} WPM</span>
+              <span className="font-label-numeric text-xs text-secondary font-bold">{pace > 0 ? `Avg ${pace} words/min` : "–"}</span>
             </div>
 
             {/* Pacing SVG Sparkline Graph */}
@@ -669,11 +707,13 @@ export default function AnalysisResults({ session }: AnalysisResultsProps) {
             <div className="flex items-center gap-2">
               <span className="font-label-numeric-sm text-xs text-secondary bg-surface-container px-2.5 py-1 rounded-md font-semibold flex items-center gap-1.5">
                 <span className="material-symbols-outlined text-[14px]">schedule</span>
-                {currentRewrite.timestamp || `00:${14 + (rewriteIdx % rewrites.length) * 16}`}
+                {currentRewrite?.timestamp || "–"}
               </span>
-              <span className="font-label-caps text-[10px] text-outline font-semibold bg-surface-container px-2 py-1 rounded-md">
-                Moment {((rewriteIdx % rewrites.length) + 1)} of {rewrites.length}
-              </span>
+              {rewrites.length > 0 && (
+                <span className="font-label-caps text-[10px] text-outline font-semibold bg-surface-container px-2 py-1 rounded-md">
+                  Moment {(rewriteIdx % rewrites.length) + 1} of {rewrites.length}
+                </span>
+              )}
             </div>
           </div>
 
@@ -684,6 +724,12 @@ export default function AnalysisResults({ session }: AnalysisResultsProps) {
             </span>
           </div>
 
+          {!currentRewrite ? (
+            <div className="p-4 rounded-lg bg-surface-container text-xs text-outline text-center">
+              {hasV3 && !v3r ? "Finding the sentences worth rewriting…" : "No sentences to rewrite for this talk."}
+            </div>
+          ) : (
+          <>
           {/* Side-by-Side Comparison Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {/* Student Spoken Input */}
@@ -692,21 +738,16 @@ export default function AnalysisResults({ session }: AnalysisResultsProps) {
                 <span className="font-label-caps text-[10px] uppercase text-error tracking-wider font-bold flex items-center gap-1">
                   <span className="material-symbols-outlined text-[14px]">cancel</span> What You Said
                 </span>
-                <span className="font-label-numeric-sm text-[11px] px-2 py-0.5 rounded bg-surface-container-highest text-outline font-bold flex items-center gap-1">
-                  Grade: <span className="text-error font-extrabold">{currentRewrite.grade || "C-"}</span>
-                </span>
+                {currentRewrite.grade && (
+                  <span className="font-label-numeric-sm text-[11px] px-2 py-0.5 rounded bg-surface-container-highest text-outline font-bold flex items-center gap-1">
+                    Grade: <span className="text-error font-extrabold">{currentRewrite.grade}</span>
+                  </span>
+                )}
               </div>
               <p className="text-xs text-on-surface italic leading-relaxed">
                 {currentRewrite.original}
               </p>
-              <div className="flex flex-wrap gap-1.5 pt-1">
-                <span className="font-label-caps text-[9px] px-2 py-0.5 rounded bg-error-container text-on-error-container font-semibold">
-                  Colloquial qualifier
-                </span>
-                <span className="font-label-caps text-[9px] px-2 py-0.5 rounded bg-surface-container text-outline font-semibold">
-                  Unquantified
-                </span>
-              </div>
+
             </div>
 
             {/* AI Model Recommended Output */}
@@ -715,21 +756,16 @@ export default function AnalysisResults({ session }: AnalysisResultsProps) {
                 <span className="font-label-caps text-[10px] uppercase text-primary tracking-wider font-bold flex items-center gap-1">
                   <span className="material-symbols-outlined text-[14px]">auto_awesome</span> Recommended Polish
                 </span>
-                <span className="font-label-numeric-sm text-[11px] px-2 py-0.5 rounded bg-tertiary-container/30 text-tertiary font-bold flex items-center gap-1">
-                  Grade: <span className="text-tertiary font-extrabold">{currentRewrite.polish_grade || "A+"}</span>
-                </span>
+                {currentRewrite.polish_grade && (
+                  <span className="font-label-numeric-sm text-[11px] px-2 py-0.5 rounded bg-tertiary-container/30 text-tertiary font-bold flex items-center gap-1">
+                    Grade: <span className="text-tertiary font-extrabold">{currentRewrite.polish_grade}</span>
+                  </span>
+                )}
               </div>
               <p className="text-xs text-on-surface font-medium leading-relaxed">
                 {currentRewrite.polish}
               </p>
-              <div className="flex flex-wrap gap-1.5 pt-1">
-                <span className="font-label-caps text-[9px] px-2 py-0.5 rounded bg-tertiary-container/30 text-tertiary font-bold">
-                  Metric Grounding
-                </span>
-                <span className="font-label-caps text-[9px] px-2 py-0.5 rounded bg-surface-container text-secondary font-bold">
-                  Executive Voice
-                </span>
-              </div>
+
             </div>
           </div>
 
@@ -775,6 +811,8 @@ export default function AnalysisResults({ session }: AnalysisResultsProps) {
               </div>
             )}
           </div>
+          </>
+          )}
         </div>
 
         {/* Strengths & Targeted Action Plan (5 Cols) */}
@@ -788,12 +826,17 @@ export default function AnalysisResults({ session }: AnalysisResultsProps) {
               <span className="material-symbols-outlined text-[20px] text-tertiary">verified</span>
             </div>
             <div className="flex flex-col gap-2.5">
+              {masteryPoints.length === 0 && (
+                <span className="text-xs text-outline">{hasV3 && !v3r ? "Finding what you did well…" : "Nothing to show yet."}</span>
+              )}
               {masteryPoints.map((point) => (
                 <div key={point.title} className="flex items-start gap-2.5 p-3 rounded-lg bg-surface-container">
                   <span className="material-symbols-outlined text-[18px] text-tertiary mt-0.5">check_circle</span>
                   <div className="flex flex-col">
                     <span className="text-xs text-on-surface font-semibold">{point.title}</span>
-                    <span className="text-[11px] text-on-surface-variant mt-0.5 leading-relaxed">{point.description}</span>
+                    {point.description && (
+                      <span className="text-[11px] text-on-surface-variant mt-0.5 leading-relaxed">{point.description}</span>
+                    )}
                   </div>
                 </div>
               ))}
@@ -806,9 +849,14 @@ export default function AnalysisResults({ session }: AnalysisResultsProps) {
               <span className="font-label-caps text-[11px] uppercase text-secondary tracking-wider font-bold">
                 Curated Next Steps
               </span>
-              <span className="font-label-numeric-sm text-xs text-outline font-medium">15 Min Total</span>
+              <span className="font-label-numeric-sm text-xs text-outline font-medium">
+                {drills.length ? `${drills.length} to try` : ""}
+              </span>
             </div>
             <div className="flex flex-col gap-2">
+              {drills.length === 0 && (
+                <span className="text-xs text-outline">{hasV3 && !v3r ? "Picking your next drills…" : "Nothing to show yet."}</span>
+              )}
               {drills.map((drill) => (
                 <Link
                   key={drill.title}
@@ -822,7 +870,7 @@ export default function AnalysisResults({ session }: AnalysisResultsProps) {
                     <div className="flex flex-col">
                       <span className="text-xs font-semibold text-on-surface">{drill.title}</span>
                       <span className="font-label-numeric-sm text-[10px] text-outline">
-                        {drill.desc} • {drill.duration}
+                        {drill.duration ? `${drill.desc} • ${drill.duration}` : drill.desc}
                       </span>
                     </div>
                   </div>
@@ -934,7 +982,7 @@ export default function AnalysisResults({ session }: AnalysisResultsProps) {
       </div>
 
       {/* Verbatim Transcript Section */}
-      {session.transcription?.text && (
+      {(v3r?.transcript || session.transcription?.text) && (
         <div className="p-6 rounded-xl bg-surface-container-low border border-outline-variant/30 shadow-lg flex flex-col gap-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -942,11 +990,11 @@ export default function AnalysisResults({ session }: AnalysisResultsProps) {
               <h3 className="font-headline-sm text-base text-on-surface font-bold">Verbatim Spoken Transcript</h3>
             </div>
             <span className="font-label-numeric-sm text-xs text-outline">
-              Confidence: {Math.round(session.transcription.confidence * 100)}%
+              {v3r?.transcript ? "" : `Confidence: ${Math.round((session.transcription?.confidence ?? 0) * 100)}%`}
             </span>
           </div>
           <p className="text-xs sm:text-sm text-on-surface-variant leading-relaxed bg-surface-container p-4 rounded-lg font-mono">
-            {session.transcription.text}
+            {v3r?.transcript || session.transcription?.text}
           </p>
         </div>
       )}

@@ -12,5 +12,11 @@ JAM round v3 modules (see `docs/architecture/jam-v3.md`).
   - `fake`: deterministic output for tests and CI.
 - `llm.py`: one JSON chat call for every provider (`groq` dev, `ollama` prod, `openrouter`).
 
-Nothing here is wired into the existing `/analyze` route yet; that happens in P1 behind
-`pipeline=v3` so v2 keeps working.
+- `pipeline.py` (P1 slice): egress OGG -> 16 kHz WAV (+SNR; DNS64 gated off pending licence) ->
+  STT words -> 5 s / 2.5 s windows -> code metrics (`windows.py`) -> per-window Parselmouth +
+  audEERING -> six-dimension scorer + v2 legacy score (`scorer.py`) -> JSON narrative via the LLM
+  (`narrative.py`). A failed stage is recorded as `unavailable`, never a crash.
+- `jobs.process_session` runs it on the RQ queue `jam_v3` after `egress_ended`, writes
+  `uploads/livekit/jam-<live_id>/v3_report.json`, and `persist.py` links it to the DB session whose
+  `round_metadata.live_session_id` matches (from the job or from v2 `/analyze`, whichever is last).
+- Read it back: `GET /api/sessions/{id}/v3` (scores, narrative, stages) and `GET /api/sessions/{id}/windows`.

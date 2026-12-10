@@ -1,0 +1,72 @@
+# Local GPU dev override for JAM v3 (backend, LiveKit agent, RQ worker in Docker with an NVIDIA GPU).
+x-app: &app
+  image: jamv3-backend:dev
+  build:
+    context: ./deploy/local-gpu
+    dockerfile: Dockerfile
+  env_file: ./backend/.env
+  environment:
+    LIVEKIT_URL: http://livekit:7880
+    LIVEKIT_PUBLIC_URL: ws://localhost:7880
+    REDIS_URL: redis://host.docker.internal:6379
+    HF_HOME: /root/.cache/huggingface
+  volumes:
+    - ./backend:/app
+    - jamv3_hf:/root/.cache/huggingface
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+  working_dir: /app
+  restart: unless-stopped
+  gpus: all
+
+services:
+  livekit:
+    container_name: jamv3_livekit
+    depends_on: !reset {}
+    environment:
+      LIVEKIT_CONFIG: |
+        port: 7880
+        rtc:
+          tcp_port: 7881
+          port_range_start: 50000
+          port_range_end: 50100
+          use_external_ip: false
+          node_ip: ${LIVEKIT_NODE_IP:-127.0.0.1}
+        redis:
+          address: host.docker.internal:6379
+        keys:
+          ${LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET}
+        webhook:
+          api_key: ${LIVEKIT_API_KEY}
+          urls:
+            - http://host.docker.internal:8000/api/livekit/webhook
+  livekit-egress:
+    container_name: jamv3_livekit_egress
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      EGRESS_CONFIG_BODY: |
+        api_key: ${LIVEKIT_API_KEY}
+        api_secret: ${LIVEKIT_API_SECRET}
+        ws_url: ws://livekit:7880
+        redis:
+          address: host.docker.internal:6379
+  jamv3-backend:
+    <<: *app
+    container_name: jamv3_backend
+    profiles: ["livekit"]
+    command: ["python", "-m", "uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports: ["8000:8000"]
+  jamv3-agent:
+    <<: *app
+    container_name: jamv3_agent
+    profiles: ["livekit"]
+    command: ["python", "agents/jam_telemetry_agent.py", "start"]
+  jamv3-worker:
+    <<: *app
+    container_name: jamv3_worker
+    profiles: ["livekit"]
+    command: ["python", "-m", "app.jam_v3.worker"]
+
+volumes:
+  jamv3_hf:

@@ -9,7 +9,7 @@ import TopicSpinner from "./TopicSpinner";
 import { useMediaRecorder } from "../../hooks/useMediaRecorder";
 import { useFaceTracking } from "../../hooks/useFaceTracking";
 import { useAnalyzeSession, useUploadSession } from "../../hooks/useSessions";
-import { useLiveTelemetryStream } from "../../hooks/useLiveTelemetryStream";
+import { useTelemetry } from "../../hooks/useTelemetry";
 import LiveConfidenceNeedle from "./LiveConfidenceNeedle";
 
 export default function RecordingSession() {
@@ -38,7 +38,7 @@ export default function RecordingSession() {
     recorder.status === "recording" || recorder.status === "ready"
   );
 
-  const { liveTelemetry, isConnected, liveSessionId } = useLiveTelemetryStream({
+  const { liveTelemetry, isConnected, liveSessionId } = useTelemetry({
     stream: recorder.stream,
     isRecording: recorder.status === "recording",
   });

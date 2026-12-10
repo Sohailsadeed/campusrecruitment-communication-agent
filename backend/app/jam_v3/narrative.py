@@ -13,6 +13,7 @@ SYSTEM = (
     "rewrites (list of up to 3 weakest sentences, each {quote, better, tip}: quote copied word for word "
     "from the transcript, better = the same idea said more clearly in at most 30 words, "
     "tip = one plain-English tip in at most 15 words a college student understands)."
+    " The app hears audio only: never suggest eye contact, posture, gestures or facial expressions."
 )
 
 

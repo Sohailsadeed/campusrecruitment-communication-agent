@@ -24,7 +24,9 @@ def score(session: Dict[str, Any], windows: Sequence[WindowMetrics], affect: Seq
     fpm = session["filler_count"] / dur_min
     # Every stutter event (see windows.stutter_events) costs fluency, like a repeat did before.
     spm = session.get("stutter_count", session["repeats"]) / dur_min
-    fluency = 100 - 6 * fpm - 8 * spm
+    import math
+    # Smooth decay: same as before for light disfluency, never pinned at 0 (heavy stutterers stay comparable).
+    fluency = 100 * math.exp(-(6 * fpm + 8 * spm) / 100)
 
     wpm = session["wpm"]
     pace = 100 - (max(0, 120 - wpm) * 1.2 + max(0, wpm - 170) * 1.0)

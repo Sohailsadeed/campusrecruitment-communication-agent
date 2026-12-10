@@ -77,6 +77,9 @@ def stutter_events(words: Sequence[Word]) -> List[Dict]:
     for a, b in zip(words, words[1:]):
         t = norm(a.text)
         if t and t == norm(b.text):
+            _w = re.sub(r"[^a-z']", "", str(getattr(a, "text", None) or getattr(a, "word", "")).lower())
+            if _w in HESITATIONS:
+                continue  # 'um um' is already counted as fillers
             out.append({"type": "word_repetition", "start_s": round(a.start, 2), "end_s": round(b.end, 2),
                         "text": f"{a.text} {b.text}"})
     return out

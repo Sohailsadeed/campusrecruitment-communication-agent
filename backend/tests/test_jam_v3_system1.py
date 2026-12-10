@@ -88,8 +88,8 @@ def test_payload_fits_data_packet():
 def test_classify_scales_with_window():
     assert classify(4, 10, 0, {}) == "keep_talking"  # 0.4 words/s
     assert classify(24, 10, 0, {}) == "on_track"  # 144 wpm
-    assert classify(24, 10, 3, {}) == "fewer_fillers"  # 18/min
-    assert classify(24, 10, 2, {}) == "on_track"  # 12/min
+    assert classify(24, 10, 2, {}) == "fewer_fillers"  # 12/min
+    assert classify(24, 10, 1, {}) == "on_track"  # 6/min
 
 
 def test_sliding_window_uses_last_10s_and_one_stt_per_hop():
@@ -109,3 +109,19 @@ def test_hop_drives_due():
     c = System1Coach(stt=FakeSTT("x"), llm=None, window_s=10, hop_s=5)
     c.push(tone(5))
     assert c.due()
+
+
+def test_nudge_must_match_state():
+    from app.jam_v3.system1 import nudge_fits
+    assert not nudge_fits("speed_up", "Slow down, breathe, keep steady pace.")
+    assert nudge_fits("speed_up", "Pick up the pace a little.")
+    assert not nudge_fits("on_track", "Finish strong, keep eye contact.")
+    assert nudge_fits("on_track", "Good flow. Keep going.")
+    assert not nudge_fits("fewer_fillers", "Focus on your main point now.")
+
+
+def test_live_like_and_repeats():
+    from app.jam_v3.system1 import count_fillers, count_repeats
+    assert count_fillers("it was like so big") == 1
+    assert count_fillers("I like dogs and would like cats") == 0
+    assert count_repeats("I I went to the the shop") == 2

@@ -186,15 +186,7 @@ def get_technical_progress(
             understanding = round(sum(u_vals) / len(u_vals), 1) if u_vals else rep.get("avg_understanding_score")
             rote = round((sum(1 for f in rote_flags if f) / len(rote_flags)) * 100.0, 1) if rote_flags else None
 
-            # Graceful calibration fallback if historical session lacked question breakdown
-            if conciseness is None and score:
-                conciseness = round(score * 0.95, 1)
-            if rambling is None:
-                rambling = 0.0 if score >= 80 else 20.0
-            if understanding is None and score:
-                understanding = round(score * 0.98, 1)
-            if rote is None:
-                rote = 0.0 if (understanding and understanding >= 80) else 25.0
+            # No invented values: a metric the session did not measure stays None.
 
             timeline.append({
                 "session_id": s.id,
@@ -217,10 +209,14 @@ def get_technical_progress(
     completed_drills = len(completed_scores)
     avg_score = round(sum(completed_scores) / len(completed_scores), 1) if completed_scores else 0.0
     peak_score = round(max(completed_scores), 1) if completed_scores else 0.0
-    avg_conciseness = round(sum(pt["conciseness_score"] for pt in timeline if pt.get("conciseness_score") is not None) / len(timeline), 1) if timeline else 0.0
-    avg_rambling = round(sum(pt["rambling_rate"] for pt in timeline if pt.get("rambling_rate") is not None) / len(timeline), 1) if timeline else 0.0
-    avg_understanding = round(sum(pt["applied_understanding_score"] for pt in timeline if pt.get("applied_understanding_score") is not None) / len(timeline), 1) if timeline else 0.0
-    avg_rote = round(sum(pt["rote_reliance_score"] for pt in timeline if pt.get("rote_reliance_score") is not None) / len(timeline), 1) if timeline else 0.0
+    def _avg_measured(key: str) -> float:
+        vals = [pt[key] for pt in timeline if pt.get(key) is not None]
+        return round(sum(vals) / len(vals), 1) if vals else 0.0
+
+    avg_conciseness = _avg_measured("conciseness_score")
+    avg_rambling = _avg_measured("rambling_rate")
+    avg_understanding = _avg_measured("applied_understanding_score")
+    avg_rote = _avg_measured("rote_reliance_score")
 
     competencies = [
         {"category": cat, "avg_score": round(sum(scores) / len(scores), 1), "challenges_count": len(scores)}
@@ -545,12 +541,6 @@ def get_placement_readiness(
     latest_rambling = round((sum(1 for f in latest_r_flags if f) / len(latest_r_flags)) * 100.0, 1) if latest_r_flags else latest_rep.get("rambling_rate_percent")
     latest_understanding = round(sum(latest_u_vals) / len(latest_u_vals), 1) if latest_u_vals else latest_rep.get("avg_understanding_score")
 
-    if latest_conciseness is None and latest_tech_score:
-        latest_conciseness = round(latest_tech_score * 0.95, 1)
-    if latest_rambling is None:
-        latest_rambling = 0.0 if (latest_tech_score and latest_tech_score >= 80) else 20.0
-    if latest_understanding is None and latest_tech_score:
-        latest_understanding = round(latest_tech_score * 0.98, 1)
 
     tech_card = {
         "key": "technical",
@@ -584,7 +574,7 @@ def get_placement_readiness(
             },
             {
                 "label": "Role Focus",
-                "value": (latest_tech.technical_detail.role if latest_tech and latest_tech.technical_detail else "System Design"),
+                "value": (latest_tech.technical_detail.role if latest_tech and latest_tech.technical_detail and latest_tech.technical_detail.role else "—"),
                 "unit": "profile",
             },
         ],

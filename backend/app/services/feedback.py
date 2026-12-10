@@ -655,11 +655,11 @@ def generate_feedback(
             clean_k = k.lower().replace(" ", "_").replace("&", "").replace("-", "_")
             val_num = v
             if isinstance(v, dict):
-                val_num = v.get("score") or v.get("value") or 80
+                val_num = v.get("score") or v.get("value")
             try:
                 val_int = int(round(float(val_num)))
             except Exception:
-                val_int = 80
+                continue  # unscored by the LLM: filled below from the measured heuristic, never a flat 80
             if "articulation" in clean_k: competencies["articulation"] = val_int
             elif "structure" in clean_k: competencies["structure"] = val_int
             elif "technical" in clean_k: competencies["technical_depth"] = val_int
@@ -668,7 +668,9 @@ def generate_feedback(
             elif "conciseness" in clean_k: competencies["conciseness"] = val_int
     for req_k in ["articulation", "structure", "technical_depth", "pacing", "confidence", "conciseness"]:
         if req_k not in competencies:
-            competencies[req_k] = fallback["competencies"].get(req_k, 80)
+            heuristic_val = fallback["competencies"].get(req_k)
+            if heuristic_val is not None:
+                competencies[req_k] = heuristic_val
     if "confidence_score" in prosody:
         competencies["confidence"] = int(round(float(prosody["confidence_score"])))
 

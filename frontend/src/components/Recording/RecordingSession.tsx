@@ -6,6 +6,8 @@ import VideoPreview from "./VideoPreview";
 import FaceTrackingOverlay from "./FaceTrackingOverlay";
 import RecordingControls from "./RecordingControls";
 import TopicSpinner from "./TopicSpinner";
+import System1Hud from "./System1Hud";
+import type { System1Nudge } from "../../hooks/useLiveKitTelemetry";
 import { useMediaRecorder } from "../../hooks/useMediaRecorder";
 import { useFaceTracking } from "../../hooks/useFaceTracking";
 import { useAnalyzeSession, useUploadSession } from "../../hooks/useSessions";
@@ -38,10 +40,13 @@ export default function RecordingSession() {
     recorder.status === "recording" || recorder.status === "ready"
   );
 
-  const { liveTelemetry, isConnected, liveSessionId } = useTelemetry({
+  const telemetry = useTelemetry({
     stream: recorder.stream,
     isRecording: recorder.status === "recording",
   });
+  const { liveTelemetry, isConnected, liveSessionId } = telemetry;
+  const system1: System1Nudge | null =
+    "system1" in telemetry ? (telemetry.system1 as System1Nudge | null) : null;
 
   const isUploading = uploadMutation.isPending || analyzeMutation.isPending;
 
@@ -113,6 +118,7 @@ export default function RecordingSession() {
             isRecording={recorder.status === "recording"}
             isConnected={isConnected}
           />
+          {recorder.status === "recording" ? <System1Hud nudge={system1} /> : null}
         </div>
 
         <div className="mt-5">

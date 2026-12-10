@@ -11,6 +11,18 @@ interface Props {
 }
 
 const TOPIC = "telemetry";
+const S1_TOPIC = "system1";
+
+/** One System-1 coaching nudge per ~5 s window (JAM v3 live coach). */
+export interface System1Nudge {
+  state: string;
+  nudge: string;
+  wpm: number;
+  fillers: number;
+  on_topic: boolean;
+  end_sec: number;
+  latency_ms?: number;
+}
 
 /**
  * JAM v3 media path: publish the shared microphone track to a LiveKit room and receive
@@ -21,6 +33,7 @@ const TOPIC = "telemetry";
 export function useLiveKitTelemetry({ stream, isRecording, sessionId }: Props) {
   const [liveTelemetry, setLiveTelemetry] = useState<LiveTelemetryState | null>(null);
   const [isConnected, setIsConnected] = useState(false);
+  const [system1, setSystem1] = useState<System1Nudge | null>(null);
   const [activeSessionId, setActiveSessionId] = useState<number>(
     () => sessionId || Date.now() % 10000000
   );
@@ -38,6 +51,7 @@ export function useLiveKitTelemetry({ stream, isRecording, sessionId }: Props) {
     }
 
     const targetSessionId = sessionId || Date.now() % 10000000;
+    setSystem1(null);
     setActiveSessionId(targetSessionId);
     let cancelled = false;
     const room = new Room({ adaptiveStream: false, dynacast: false });
@@ -46,9 +60,23 @@ export function useLiveKitTelemetry({ stream, isRecording, sessionId }: Props) {
 
     room
       .on(RoomEvent.DataReceived, (payload, _participant, _kind, topic) => {
-        if (cancelled || topic !== TOPIC) return;
+        if (cancelled || (topic !== TOPIC && topic !== S1_TOPIC)) return;
         try {
           const d = JSON.parse(decoder.decode(payload));
+          if (topic === S1_TOPIC) {
+            if (typeof d?.nudge === "string") {
+              setSystem1({
+                state: String(d.state ?? "on_track"),
+                nudge: d.nudge,
+                wpm: Number(d.wpm ?? 0),
+                fillers: Number(d.fillers ?? 0),
+                on_topic: d.on_topic !== false,
+                end_sec: Number(d.end_sec ?? 0),
+                latency_ms: d.latency_ms,
+              });
+            }
+            return;
+          }
           if (typeof d?.confidence === "number") {
             setLiveTelemetry({
               confidence: d.confidence,
@@ -104,5 +132,5 @@ export function useLiveKitTelemetry({ stream, isRecording, sessionId }: Props) {
     };
   }, [isRecording, stream, sessionId]);
 
-  return { liveTelemetry, isConnected, liveSessionId: activeSessionId };
+  return { liveTelemetry, isConnected, liveSessionId: activeSessionId, system1 };
 }

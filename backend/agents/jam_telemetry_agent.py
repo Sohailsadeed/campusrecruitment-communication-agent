@@ -23,6 +23,7 @@ from livekit.agents import AutoSubscribe, JobContext, WorkerOptions, cli
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.jam_v3.livekit.tokens import AGENT_NAME  # noqa: E402
+from app.jam_v3.system1 import TOPIC as S1_TOPIC  # noqa: E402
 from app.jam_v3.telemetry import TOPIC, TelemetryEngine, encode, int16_to_float  # noqa: E402
 
 logger = logging.getLogger("jam-telemetry")
@@ -33,6 +34,41 @@ def _analyzers():
     from app.services.prosody import analyze_prosody_chunk
 
     return analyze_audio_chunk, analyze_prosody_chunk
+
+
+def _session_topic(session_id: int) -> str:
+    try:
+        from app.database.engine import SessionLocal
+        from app.models import SessionModel as DbSession
+
+        db = SessionLocal()
+        try:
+            row = db.get(DbSession, session_id)
+            return (row.title or "") if row else ""
+        finally:
+            db.close()
+    except Exception as exc:
+        logger.debug("topic lookup failed: %s", exc)
+        return ""
+
+
+def _make_coach(session_id: int):
+    """System-1 live coach, on unless JAM_SYSTEM1=0. Returns None if STT/LLM can't be built."""
+    if os.getenv("JAM_SYSTEM1", "1") == "0":
+        return None
+    try:
+        from app.jam_v3.llm import get_llm
+        from app.jam_v3.stt import get_stt
+        from app.jam_v3.system1 import System1Coach
+
+        try:
+            llm = get_llm()
+        except Exception:
+            llm = None
+        return System1Coach(stt=get_stt(), llm=llm, topic=_session_topic(session_id))
+    except Exception as exc:
+        logger.warning("system1 disabled: %s", exc)
+        return None
 
 
 def _buffer_point(session_id: int, payload: dict) -> None:
@@ -52,13 +88,29 @@ async def _run_track(ctx: JobContext, track: rtc.Track, session_id: int) -> None
     emotion, prosody = _analyzers()
     engine = TelemetryEngine(emotion=emotion, prosody=prosody)
     busy = False
+    coach = await asyncio.to_thread(_make_coach, session_id)
+    coach_busy = False
+    last: dict = {}
     stream = rtc.AudioStream(track, sample_rate=16000, num_channels=1)
+
+    async def coach_step() -> None:
+        nonlocal coach_busy
+        try:
+            audio, start = coach.take()
+            out = await asyncio.to_thread(coach.step, audio, start, dict(last))
+            out["session_id"] = session_id
+            await ctx.room.local_participant.publish_data(encode(out), topic=S1_TOPIC, reliable=True)
+        except Exception as exc:
+            logger.warning("system1 step failed: %s", exc)
+        finally:
+            coach_busy = False
 
     async def score() -> None:
         nonlocal busy
         try:
             payload = await asyncio.to_thread(engine.compute)
             if payload:
+                last.update(payload)
                 payload["session_id"] = session_id
                 await ctx.room.local_participant.publish_data(encode(payload), topic=TOPIC, reliable=False)
                 await asyncio.to_thread(_buffer_point, session_id, payload)
@@ -69,7 +121,13 @@ async def _run_track(ctx: JobContext, track: rtc.Track, session_id: int) -> None
 
     async for ev in stream:
         frame = ev.frame
-        engine.push(int16_to_float(np.frombuffer(frame.data, dtype=np.int16)))
+        pcm = int16_to_float(np.frombuffer(frame.data, dtype=np.int16))
+        engine.push(pcm)
+        if coach is not None:
+            coach.push(pcm)
+            if coach.due() and not coach_busy:
+                coach_busy = True
+                asyncio.create_task(coach_step())
         # Skip a hop rather than queue work if the models are slower than real time.
         if engine.due() and not busy:
             busy = True

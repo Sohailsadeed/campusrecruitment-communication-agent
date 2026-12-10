@@ -13,7 +13,10 @@ import argparse, csv, json, random, subprocess, time, urllib.request
 from pathlib import Path
 
 from app.jam_v3.stt import get_stt
-from app.jam_v3.windows import count_fillers, count_repeats, pauses_between
+import math
+
+from app.jam_v3.audio import read_pcm
+from app.jam_v3.windows import count_fillers, count_repeats, norm, pauses_between
 
 ROOT = Path(__file__).resolve().parents[1] / ".eval_data" / "sep28k"
 CLASSES = ("Interjection", "WordRep", "Block", "Fluent")
@@ -67,12 +70,34 @@ def cut(src, r, dst):
     return dst
 
 
-def select(eps, clips, n, seed, max_eps):
+def gap_features(words, wav):
+    """Per inter-word gap: duration, punctuation before it, fragment/repeat cue, loudness vs speech."""
+    x, sr = read_pcm(wav)
+    x = x.astype("float64")
+    def rms(a, b):
+        seg = x[max(0, int(a * sr)):max(int(a * sr) + 1, int(b * sr))]
+        return math.sqrt(float((seg ** 2).mean())) if len(seg) else 0.0
+    sp = [rms(w.start, w.end) for w in words if w.end > w.start] or [1e-9]
+    ref = sorted(sp)[len(sp) // 2] or 1e-9
+    out = []
+    for a, b in zip(words, words[1:]):
+        g = b.start - a.end
+        if g < 0.15:
+            continue
+        na, nb = norm(a.text), norm(b.text)
+        out.append({"dur": round(g, 3), "prev": a.text, "next": b.text,
+                    "punct": a.text.rstrip()[-1:] in ".,?!;:",
+                    "frag": bool(na) and len(na) < len(nb) and nb.startswith(na), "rep": bool(na) and na == nb,
+                    "rel_db": round(20 * math.log10(max(rms(a.end, b.start), 1e-9) / ref), 1)})
+    return out
+
+
+def select(eps, clips, n, seed, max_eps, exclude=()):
     rng = random.Random(seed)
     by_ep = {}
     for r in clips:
         lab = label_of(r)
-        if lab:
+        if lab and f"{r['Show']}_{r['EpId']}_{r['ClipId']}.wav" not in exclude:
             by_ep.setdefault((r["Show"], r["EpId"]), []).append((lab, r))
     keys = sorted(by_ep)
     rng.shuffle(keys)
@@ -111,9 +136,12 @@ def main():
     ap.add_argument("--n", type=int, default=100)
     ap.add_argument("--seed", type=int, default=28)
     ap.add_argument("--max-eps", type=int, default=60)
+    ap.add_argument("--tag", default="sep28k")
+    ap.add_argument("--exclude", default="", help="rows json whose clips are held out (the test set)")
     a = ap.parse_args()
+    exclude = {r["clip"] for r in json.loads(Path(a.exclude).read_text())} if a.exclude else set()
     eps, clips = load()
-    chosen, tried = select(eps, clips, a.n, a.seed, a.max_eps)
+    chosen, tried = select(eps, clips, a.n, a.seed, a.max_eps, exclude)
     stt, rows = get_stt(), []
     for lab, r, wav in chosen:
         for attempt in range(2):
@@ -131,7 +159,8 @@ def main():
         gaps = [p.dur for p in pauses_between(w, BLOCK_GAP)]
         rows.append({"clip": wav.name, "label": lab, "labels": {c: int(r[c]) for c in ("Interjection", "WordRep", "Block", "Prolongation", "SoundRep")},
                      "text": t.text, "n_words": len(w), "fillers": sum(count_fillers(w).values()),
-                     "repeats": count_repeats(w), "max_gap": max(gaps, default=0.0)})
+                     "repeats": count_repeats(w), "max_gap": max(gaps, default=0.0),
+                     "words": [[x.text, x.start, x.end] for x in w], "gaps": gap_features(w, wav)})
     ok = [x for x in rows if "error" not in x]
     pred = {"Interjection": lambda x: x["fillers"] > 0, "WordRep": lambda x: x["repeats"] > 0,
             "Block": lambda x: x["max_gap"] >= BLOCK_GAP}
@@ -151,8 +180,8 @@ def main():
     report["pass"] = metrics["Interjection"]["f1"] >= 0.60
     out = ROOT / "report"
     out.mkdir(exist_ok=True)
-    (out / "sep28k_report.json").write_text(json.dumps(report, indent=2))
-    (out / "sep28k_rows.json").write_text(json.dumps(rows, indent=1))
+    (out / f"{a.tag}_report.json").write_text(json.dumps(report, indent=2))
+    (out / f"{a.tag}_rows.json").write_text(json.dumps(rows, indent=1))
     print(json.dumps(report, indent=2))
 
 

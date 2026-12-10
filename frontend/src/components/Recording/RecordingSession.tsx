@@ -1,3 +1,4 @@
+import { JAM_PACE } from "../../config/jamTargets";
 import { useRef, useState, useEffect } from "react";
 import { AnimatePresence } from "framer-motion";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -106,7 +107,7 @@ export default function RecordingSession() {
         roundType: paramTrack,
         roundMetadata: {
           persona: localStorage.getItem("verbaliq_preset_persona") || "Bar Raiser",
-          target_wpm: Number(localStorage.getItem("verbaliq_preset_wpm") || 140),
+          target_wpm: Number(localStorage.getItem("verbaliq_preset_wpm") || JAM_PACE.target),
           live_session_id: liveSessionId,
         },
         videoBlob: recorder.videoBlob,

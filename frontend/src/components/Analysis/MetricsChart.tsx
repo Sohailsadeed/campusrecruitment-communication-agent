@@ -1,3 +1,4 @@
+import { JAM_PACE } from "../../config/jamTargets";
 import {
   Bar,
   BarChart,
@@ -161,7 +162,7 @@ export default function MetricsChart({ analysis }: MetricsChartProps) {
             <Clock className="w-4 h-4 text-emerald-600" /> JAM Speaking Pace
           </h3>
           <p className="text-xs text-slate-500 mb-4">
-            Ideal range is 130–160 WPM for sustained 60-second delivery.
+            Ideal range is {JAM_PACE.min}–{JAM_PACE.max} WPM for sustained 60-second delivery.
           </p>
           <div className="flex items-center gap-6">
             <div className="text-5xl font-extrabold text-violet-600">

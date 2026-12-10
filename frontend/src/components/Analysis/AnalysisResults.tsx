@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import type { SessionDetail } from "../../types";
 import JamV3Panel, { type JamV3Update } from "./JamV3Panel";
+import { JAM_PACE, paceBandLabel, paceVerdict } from "../../config/jamTargets";
 import type { JamDimension } from "../../api/jamV3";
 
 /** v3 dimensions in plain words for students, in the order the job scores them. */
@@ -93,7 +94,8 @@ export default function AnalysisResults({ session }: AnalysisResultsProps) {
   const timeFormatted = mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
 
   // Estimate spoken word density
-  const wordCount = Math.round((pace / 60) * durationSec) || 140;
+  const nWords = Number(v3m?.n_words ?? 0);
+  const wordCount: number | null = nWords > 0 ? nWords : pace > 0 ? Math.round((pace / 60) * durationSec) : null;
 
   // Competency bars: v3 dimensions as each one is scored, else the v2 LLM competencies, else empty.
   const comp = report?.competencies;
@@ -182,8 +184,9 @@ export default function AnalysisResults({ session }: AnalysisResultsProps) {
 
   // Acoustic Prosody & Physical Soundwave Signals (Decoupled from video)
   const prosody = report?.prosody;
-  const toneVerdict = prosody?.tone_verdict || report?.metrics?.tone_verdict || (score >= 82 ? "Authoritative & Resonant" : score >= 70 ? "Measured & Structured" : "Developing Articulation");
-  const prosodyFeedback = prosody?.prosody_feedback || (pace >= 125 && pace <= 165 ? "Optimal executive speaking cadence" : pace < 125 ? "Measured acoustic tempo with deliberate pauses" : "Accelerated speech pace detected");
+  // Tone comes only from measured prosody; never inferred from the overall score.
+  const toneVerdict = prosody?.tone_verdict || report?.metrics?.tone_verdict || "Not measured";
+  const prosodyFeedback = prosody?.prosody_feedback || ({ good: `Pace inside the ${paceBandLabel} band`, slow: `Slower than the ${paceBandLabel} band`, fast: `Faster than the ${paceBandLabel} band`, none: "Pace not measured" } as const)[paceVerdict(pace) ?? "none"];
 
   // Dynamic Extraction of Actual Detected Fillers and Repetitions
   const rawFillerList: Record<string, any> = v3m?.fillers ?? session.analysis?.filler_words_list ?? {};
@@ -419,7 +422,7 @@ export default function AnalysisResults({ session }: AnalysisResultsProps) {
           </div>
           <div className="bg-surface-container p-3.5 rounded-lg flex flex-col justify-center">
             <span className="font-label-caps text-[10px] uppercase text-outline font-semibold">Spoken Density</span>
-            <span className="font-label-numeric text-xs text-on-surface mt-1 font-bold">{wordCount} words</span>
+            <span className="font-label-numeric text-xs text-on-surface mt-1 font-bold">{wordCount != null ? `${wordCount} words` : "—"}</span>
           </div>
           <div className="bg-surface-container p-3.5 rounded-lg flex flex-col justify-center">
             <span className="font-label-caps text-[10px] uppercase text-outline font-semibold">Evaluated Status</span>
@@ -629,7 +632,7 @@ export default function AnalysisResults({ session }: AnalysisResultsProps) {
             <div className="relative w-full h-28 bg-surface-container rounded-lg p-2 flex flex-col justify-end">
               <div className="absolute left-2 right-2 top-5 bottom-6 bg-tertiary/10 rounded pointer-events-none" />
               <span className="absolute right-3 top-6 font-label-caps text-[9px] text-tertiary uppercase font-bold">
-                Target Band (135 - 155 WPM)
+                Target Band ({JAM_PACE.min} - {JAM_PACE.max} WPM)
               </span>
               <svg className="w-full h-full overflow-visible" preserveAspectRatio="none" viewBox="0 0 100 60">
                 <line stroke="#32353d" strokeDasharray="2,2" strokeWidth="0.5" x1="0" x2="100" y1="30" y2="30" />

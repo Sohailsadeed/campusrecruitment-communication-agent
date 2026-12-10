@@ -1,3 +1,4 @@
+import { JAM_PACE } from "../../config/jamTargets";
 import { Activity, Gauge, Sparkles, Timer } from "lucide-react";
 import Card from "../Common/Card";
 import type { ProgressSummary } from "../../types";
@@ -26,7 +27,7 @@ export default function StatisticsCards({ summary }: StatisticsCardsProps) {
     {
       label: "Speech Cadence",
       value: hasSessions && summary.avg_speaking_pace > 0 ? `${Math.round(summary.avg_speaking_pace)} WPM` : "--",
-      sub: "Target 140 WPM",
+      sub: `Target ${JAM_PACE.target} WPM`,
       icon: Gauge,
       color: "text-primary",
     },

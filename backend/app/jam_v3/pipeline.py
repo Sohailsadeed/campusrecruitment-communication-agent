@@ -33,13 +33,24 @@ def _affect(samples, sr: int, windows, analyze_prosody: Callable, analyze_emotio
 
 def run(audio_path: Path, *, topic: str = "", settings=None, stt=None, llm=None,
         analyze_prosody: Optional[Callable] = None, analyze_emotion: Optional[Callable] = None,
-        workdir: Optional[Path] = None) -> Dict[str, Any]:
+        workdir: Optional[Path] = None,
+        on_progress: Optional[Callable[[Dict[str, Any]], None]] = None) -> Dict[str, Any]:
+    """``on_progress`` gets each dimension as soon as it can be scored, so the report can fill in live:
+    fluency/pace/pausing after STT, prosody/confidence after affect, content after the narrative."""
     if settings is None:
         from config import settings as _s
         settings = _s
     t0 = time.perf_counter()
     timings: Dict[str, float] = {}
     stages: Dict[str, str] = {}
+
+    def emit(stage: str, dims: Dict[str, Any], keys, **extra: Any) -> None:
+        if on_progress is None:
+            return
+        try:
+            on_progress({"stage": stage, "dimensions": {k: dims[k] for k in keys}, **extra})
+        except Exception:  # noqa: BLE001 - progress is best effort, never fail the run
+            logger.debug("progress callback failed", exc_info=True)
 
     def lap(name: str) -> None:
         nonlocal t0
@@ -66,6 +77,7 @@ def run(audio_path: Path, *, topic: str = "", settings=None, stt=None, llm=None,
     sess = session_metrics(words, duration)
     wins = window_metrics(words, duration)
     lap("windows")
+    emit("speech", scorer.score(sess, wins, [])["dimensions"], ("fluency", "pace", "pausing"))
 
     try:
         if analyze_prosody is None:
@@ -80,6 +92,7 @@ def run(audio_path: Path, *, topic: str = "", settings=None, stt=None, llm=None,
     lap("affect")
 
     scores = scorer.score(sess, wins, affect)
+    emit("voice", scores["dimensions"], ("fluency", "pace", "pausing", "prosody", "confidence"))
     try:
         legacy = scorer.legacy_score(sess)
     except Exception as exc:  # noqa: BLE001
@@ -97,6 +110,8 @@ def run(audio_path: Path, *, topic: str = "", settings=None, stt=None, llm=None,
         narr = narrative.generate(llm, topic, tr.text, sess, scores, worst)
         if narr["content_score"]:
             scores = scorer.score(sess, wins, affect, content={"score": narr["content_score"]})
+        for r in narr.get("rewrites", []):
+            r["start_s"] = narrative.locate(r["quote"], words)
         stages["narrative"] = f"ok ({settings.llm_provider})"
     except Exception as exc:  # noqa: BLE001
         logger.exception("narrative stage failed")

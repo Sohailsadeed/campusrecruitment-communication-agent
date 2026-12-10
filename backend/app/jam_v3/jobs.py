@@ -26,10 +26,24 @@ def process_session(session_id: int, audio_location: str, meta: Dict[str, Any]) 
     try:
         s = persist.find_session_for_live_id(db, session_id)
         topic = (((s.round_metadata or {}).get("topic") or s.title) if s else "") or ""
-        report = pipeline.run(audio, topic=topic, settings=settings, workdir=out_dir)
+        prog = persist.progress_path(session_id, settings.livekit_egress_host_dir)
+        state: Dict[str, Any] = {"stage": "started", "dimensions": {}, "done": False}
+
+        def on_progress(p: Dict[str, Any]) -> None:
+            state.update(p)
+            persist.write_progress(prog, state)
+
+        persist.write_progress(prog, state)
+        try:
+            report = pipeline.run(audio, topic=topic, settings=settings, workdir=out_dir, on_progress=on_progress)
+        except Exception:
+            persist.write_progress(prog, {**state, "stage": "failed", "done": True})
+            raise
         report["live_session_id"] = session_id
         pipeline.save(report, persist.report_path(session_id, settings.livekit_egress_host_dir))
         linked = persist.try_attach_for_live_id(db, session_id, report)
+        persist.write_progress(prog, {"stage": "done", "dimensions": report["scores"]["dimensions"],
+                                      "overall": report["scores"]["overall"], "done": True})
     finally:
         db.close()
     logger.info("JAM v3 live session %s done: overall=%s linked_session=%s stages=%s",

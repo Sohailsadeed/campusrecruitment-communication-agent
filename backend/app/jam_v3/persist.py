@@ -9,10 +9,30 @@ from typing import Any, Dict, Optional
 
 logger = logging.getLogger(__name__)
 REPORT_NAME = "v3_report.json"
+PROGRESS_NAME = "v3_progress.json"
 
 
 def report_path(live_id: int, host_dir: Path) -> Path:
     return Path(host_dir) / f"jam-{live_id}" / REPORT_NAME
+
+
+def progress_path(live_id: int, host_dir: Path) -> Path:
+    return Path(host_dir) / f"jam-{live_id}" / PROGRESS_NAME
+
+
+def write_progress(path: Path, data: Dict[str, Any]) -> None:
+    """Atomic write so a poll never reads half a file."""
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data))
+    tmp.replace(path)
+
+
+def read_progress(live_id: int, host_dir: Path) -> Optional[Dict[str, Any]]:
+    p = progress_path(live_id, host_dir)
+    try:
+        return json.loads(p.read_text()) if p.exists() else None
+    except (OSError, ValueError):
+        return None
 
 
 def find_session_for_live_id(db, live_id: int, scan: int = 200):
@@ -50,6 +70,7 @@ def attach(db, session, report: Dict[str, Any]) -> None:
 
     rep = dict(session.report or {})
     rep["v3"] = {k: report[k] for k in ("pipeline", "scores", "narrative", "session", "stages", "timings_s", "legacy")}
+    rep["v3"]["transcript_text"] = (report.get("transcript") or {}).get("text", "")
     session.report = rep
     meta = dict(session.round_metadata or {})
     meta["pipeline_version"] = report["pipeline"]

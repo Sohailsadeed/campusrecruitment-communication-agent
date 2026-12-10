@@ -83,7 +83,9 @@ class FakeLLM:
             raise RuntimeError("llm down")
         assert '"dimension_scores"' in user
         return {"summary": "Good start.", "strengths": ["clear claim"], "improvements": [], "content_score": 72,
-                "topic_adherence": 80}
+                "topic_adherence": 80,
+                "rewrites": [{"quote": TRANSCRIPT_HEAD, "better": "Clearer.", "tip": "Lead with the point."},
+                             {"quote": "words nobody said", "better": "x", "tip": "y"}]}
 
 
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
@@ -98,7 +100,9 @@ def test_pipeline_runs_and_degrades(tmp_path: Path, fail_llm):
     class S:
         llm_provider = "fake"
 
+    seen = []
     rep = pipeline.run(src, topic="AI in education", settings=S(), stt=FakeSTT(), llm=FakeLLM(fail_llm),
+                       on_progress=lambda p: seen.append((p["stage"], sorted(p["dimensions"]))),
                        analyze_prosody=lambda x: {"is_speaking": True, "stability_score": 85, "mean_pitch_hz": 160},
                        analyze_emotion=lambda x: {"confidence_score": 70, "arousal": 0.5}, workdir=tmp_path)
     assert rep["audio"]["duration_s"] == pytest.approx(8.0, abs=0.05)
@@ -107,3 +111,28 @@ def test_pipeline_runs_and_degrades(tmp_path: Path, fail_llm):
         assert rep["narrative"] is None and rep["stages"]["narrative"].startswith("unavailable")
     else:
         assert rep["scores"]["dimensions"]["content"] == 72 and rep["stages"]["narrative"] == "ok (fake)"
+        rw = rep["narrative"]["rewrites"]
+        assert len(rw) == 1 and rw[0]["start_s"] == WORDS[0].start  # invented quote dropped
+    assert seen[0] == ("speech", ["fluency", "pace", "pausing"])
+    assert seen[1] == ("voice", ["confidence", "fluency", "pace", "pausing", "prosody"])
+
+
+TRANSCRIPT_HEAD = " ".join(w.text for w in WORDS[:4])
+
+
+def test_narrative_rewrites_validate_and_locate():
+    d = narrative.validate({"rewrites": [{"quote": " a b ", "better": "c", "tip": "t"}, {"quote": "", "better": "x"},
+                                         "bad", {"quote": "q", "better": "b"}, {"quote": "q2", "better": "b2"}]})
+    assert [r["quote"] for r in d["rewrites"]] == ["a b", "q", "q2"]
+    assert narrative.locate(TRANSCRIPT_HEAD, WORDS) == WORDS[0].start
+    assert narrative.locate("not in it", WORDS) is None
+
+
+def test_progress_file_roundtrip(tmp_path: Path):
+    from app.jam_v3 import persist
+
+    p = persist.progress_path(42, tmp_path)
+    p.parent.mkdir(parents=True)
+    persist.write_progress(p, {"stage": "speech", "dimensions": {"pace": 80.0}, "done": False})
+    assert persist.read_progress(42, tmp_path)["dimensions"] == {"pace": 80.0}
+    assert persist.read_progress(43, tmp_path) is None

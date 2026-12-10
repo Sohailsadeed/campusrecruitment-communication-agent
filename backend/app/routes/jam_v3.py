@@ -30,10 +30,27 @@ def get_v3(session_id: int, db: Session = Depends(get_db)) -> Dict[str, Any]:
         "legacy_score": sc.legacy_score,
         "evidence": sc.evidence,
         "narrative": sc.narrative,
+        "transcript": v3.get("transcript_text"),
         "metrics": v3.get("session"),
         "stages": v3.get("stages"),
         "providers": {"stt": sc.stt_provider, "llm": sc.llm_provider},
     }
+
+
+@router.get("/{session_id}/v3/progress")
+def get_v3_progress(session_id: int, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """Dimensions scored so far while the v3 job runs, so the report can show each one as it lands."""
+    from app.jam_v3 import persist
+    from config import settings
+
+    s = db.get(SessionModel, session_id)
+    if s is None:
+        raise HTTPException(404, "Session not found")
+    live_id = (s.round_metadata or {}).get("live_session_id")
+    prog = persist.read_progress(int(live_id), settings.livekit_egress_host_dir) if live_id else None
+    if prog is None:
+        raise HTTPException(404, "JAM v3 has not started for this session yet")
+    return {"session_id": session_id, **prog}
 
 
 @router.get("/{session_id}/windows")

@@ -1,0 +1,5 @@
+# Lightweight deps for CI. Heavy ML stacks (torch, whisper, mediapipe) are mocked in tests.
+pydantic>=2.7.4,<3.0.0
+pydantic-settings>=2.2.0
+pytest>=8.0
+ruff>=0.6

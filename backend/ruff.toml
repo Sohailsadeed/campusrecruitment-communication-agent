@@ -1,0 +1,11 @@
+# CI gate: catch real breakage only (syntax errors, undefined names).
+# Style rules can be tightened later without blocking feature work.
+target-version = "py311"
+extend-exclude = ["speakvenv", "uploads", "logs"]
+
+[lint]
+select = ["E9", "F63", "F7", "F82"]
+
+[lint.per-file-ignores]
+# SQLAlchemy relationship() forward references as strings, resolved at mapper config.
+"app/models/*.py" = ["F821"]

@@ -11,7 +11,7 @@ from app.database.seed_hr import seed_hr_questions
 from app.models import AIFeedback, CurriculumPlan, HRInterview, HRQuestion, SessionAnalysis, SessionModel, Transcription, User  # noqa: F401
 import sys
 from logging.handlers import RotatingFileHandler
-from app.routes import analysis, auth, coach, feedback, guesstimate, hr, progress, sessions, technical, telemetry_stream, livekit
+from app.routes import analysis, auth, coach, feedback, guesstimate, hr, progress, sessions, technical, telemetry_stream, livekit, jam_v3
 from config import settings
 
 # Configure structured file and console logging
@@ -79,6 +79,7 @@ def create_app() -> FastAPI:
     # Modular Round Routers (Blueprint alignment)
     app.include_router(sessions.router, prefix="/api/jam", tags=["JAM Round"])
     app.include_router(analysis.router, prefix="/api/jam", tags=["JAM Round"])
+    app.include_router(jam_v3.router)
     app.include_router(technical.router)
     app.include_router(guesstimate.router)
     app.include_router(hr.router)

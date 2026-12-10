@@ -1,5 +1,5 @@
-"""RQ jobs for JAM v3. `process_session` is the post-session entry point; P1 fills in the
-full pipeline (denoise -> STT -> windows -> features -> scores -> narrative)."""
+"""RQ jobs for JAM v3. `process_session` is the post-session entry point: it runs
+`pipeline.run` (audio -> STT -> windows -> features -> scores -> narrative) and links the result."""
 from __future__ import annotations
 
 import logging
@@ -9,8 +9,33 @@ logger = logging.getLogger(__name__)
 
 
 def process_session(session_id: int, audio_location: str, meta: Dict[str, Any]) -> Dict[str, Any]:
-    logger.info("JAM v3 session %s recording ready at %s (%s)", session_id, audio_location, meta)
-    return {"session_id": session_id, "audio": audio_location, "status": "queued_for_pipeline"}
+    """Run the v3 pipeline on an egress recording. `session_id` is the live room id; the DB session
+    (created later on upload) is linked through round_metadata.live_session_id."""
+    from pathlib import Path
+
+    from app.database.engine import SessionLocal
+    from app.jam_v3 import persist, pipeline
+    from config import settings
+
+    logger.info("JAM v3 live session %s recording ready at %s (%s)", session_id, audio_location, meta)
+    audio = Path(audio_location)
+    out_dir = persist.report_path(session_id, settings.livekit_egress_host_dir).parent
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    db = SessionLocal()
+    try:
+        s = persist.find_session_for_live_id(db, session_id)
+        topic = (((s.round_metadata or {}).get("topic") or s.title) if s else "") or ""
+        report = pipeline.run(audio, topic=topic, settings=settings, workdir=out_dir)
+        report["live_session_id"] = session_id
+        pipeline.save(report, persist.report_path(session_id, settings.livekit_egress_host_dir))
+        linked = persist.try_attach_for_live_id(db, session_id, report)
+    finally:
+        db.close()
+    logger.info("JAM v3 live session %s done: overall=%s linked_session=%s stages=%s",
+                session_id, report["scores"]["overall"], linked, report["stages"])
+    return {"live_session_id": session_id, "session_id": linked, "overall": report["scores"]["overall"],
+            "stages": report["stages"], "timings_s": report["timings_s"]}
 
 
 def to_host_path(location: str, egress_dir: str, host_dir: str) -> str:

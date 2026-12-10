@@ -261,6 +261,13 @@ def analyze_session(session_id: int, db: Session = Depends(get_db)) -> SessionDe
 
         session.status = "completed"
         db.commit()
+        try:  # JAM v3: link a LiveKit-recorded v3 report if its job already finished
+            from app.jam_v3.persist import try_attach_for_session
+            from config import settings as _settings
+
+            try_attach_for_session(db, session, _settings.livekit_egress_host_dir)
+        except Exception:  # noqa: BLE001 - v3 must never break v2
+            logger.exception("JAM v3 attach failed for session %s", session_id)
         db.refresh(session)
         return SessionDetailOut.model_validate(session)
     except Exception as exc:  # noqa: BLE001

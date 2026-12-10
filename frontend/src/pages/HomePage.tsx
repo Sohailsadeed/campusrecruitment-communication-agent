@@ -1,13 +1,24 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { getProgressSummary } from "../api/analysis";
-import type { ProgressSummary } from "../types";
+import { useDevicePermissions, useLiveStats, type DeviceState } from "../hooks/useLiveStats";
+import { fillersPerMinute } from "../lib/liveStats";
+import { JAM_PACE } from "../config/jamTargets";
+
+type RoundKey = "jam" | "technical" | "guesstimate" | "hr";
+
+const deviceText: Record<DeviceState, string> = {
+  granted: "Allowed",
+  denied: "Blocked in browser",
+  prompt: "Will ask on first take",
+  unknown: "Status unavailable",
+};
 
 export default function HomePage() {
   const navigate = useNavigate();
-  const [summary, setSummary] = useState<ProgressSummary | null>(null);
+  const { summary, readiness } = useLiveStats();
+  const devices = useDevicePermissions();
   const [persona, setPersona] = useState<string>("Bar Raiser");
-  const [wpm, setWpm] = useState<number>(140);
+  const [wpm, setWpm] = useState<number>(JAM_PACE.target);
   const [challengeTopic, setChallengeTopic] = useState<string>(
     "Explain Paxos distributed consensus using everyday analogies to non-technical stakeholders."
   );
@@ -19,12 +30,6 @@ export default function HomePage() {
     "Explain how database sharding works and compare consistent hashing with range-based partitioning.",
     "Just A Minute: The ethics of generative AI in high-stakes medical diagnostics without hesitation.",
   ];
-
-  useEffect(() => {
-    getProgressSummary()
-      .then((data) => setSummary(data))
-      .catch(() => {});
-  }, []);
 
   const handleShuffleChallenge = () => {
     const next = challenges[(challenges.indexOf(challengeTopic) + 1) % challenges.length];
@@ -38,9 +43,22 @@ export default function HomePage() {
     navigate(`/record?track=${track}&topic=${encodeURIComponent(topicToUse)}`);
   };
 
-  const totalDrills = summary?.total_sessions ? summary.total_sessions + 39 : 42;
-  const avgEloquence = summary?.avg_clarity_score ? Math.round(summary.avg_clarity_score) : 84;
-  const fillerRate = summary?.total_filler_words ? (summary.total_filler_words * 0.4).toFixed(1) : "2.1";
+  // Live numbers only; "—" until the user has real takes.
+  const totalDrills = summary ? summary.total_sessions : "—";
+  const avgEloquence = summary?.avg_clarity_score ? `${Math.round(summary.avg_clarity_score)}%` : "—";
+  const fpm = summary ? fillersPerMinute(summary.total_filler_words, summary.total_duration_seconds) : null;
+  const fillerRate = fpm != null ? `${fpm}/min` : "—";
+
+  const roundCard = (key: RoundKey) => readiness?.cards.find((c) => c.key === key);
+  const roundMetric = (key: RoundKey) => {
+    const m = roundCard(key)?.primary_metric;
+    const has = m && m.value !== null && m.value !== undefined && m.value !== "" && m.value !== "-";
+    return { label: m?.label ?? "Your latest", value: has ? `${m!.value}${m!.unit ? ` ${m!.unit}` : ""}` : "No takes yet" };
+  };
+  const roundAttempts = (key: RoundKey) => {
+    const n = roundCard(key)?.attempt_count ?? 0;
+    return n > 0 ? `${n} ${n === 1 ? "take" : "takes"}` : "Not attempted";
+  };
 
   return (
     <div className="relative w-full overflow-hidden px-4 sm:px-8 py-8 sm:py-10 max-w-7xl mx-auto">
@@ -53,11 +71,7 @@ export default function HomePage() {
         <div className="flex flex-col max-w-3xl">
           <div className="flex flex-wrap items-center gap-2 mb-3">
             <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-surface-container-high text-secondary font-label-caps text-[11px] uppercase tracking-wider font-semibold">
-              Diagnostic Sandbox v2.4
-            </span>
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-surface-container-highest text-tertiary font-label-numeric-sm text-[11px] font-medium">
-              <span className="w-1.5 h-1.5 rounded-full bg-tertiary animate-ping" />
-              Acoustic Neural Engine Synced
+              Practice Arena
             </span>
           </div>
           <h1 className="font-display-hero text-3xl sm:text-5xl font-extrabold text-on-surface tracking-tight leading-tight">
@@ -83,7 +97,7 @@ export default function HomePage() {
               <span className="font-label-caps text-[11px] uppercase text-outline font-semibold">Avg Eloquence</span>
               <span className="material-symbols-outlined text-tertiary text-[16px]">trending_up</span>
             </div>
-            <span className="font-headline-lg text-2xl text-tertiary font-label-numeric font-bold">{avgEloquence}%</span>
+            <span className="font-headline-lg text-2xl text-tertiary font-label-numeric font-bold">{avgEloquence}</span>
           </div>
           <div className="w-px h-10 bg-outline-variant/30 hidden sm:block" />
           <div className="flex flex-col pr-4">
@@ -91,16 +105,7 @@ export default function HomePage() {
               <span className="font-label-caps text-[11px] uppercase text-outline font-semibold">Filler Rate</span>
               <span className="material-symbols-outlined text-secondary text-[16px]">verified</span>
             </div>
-            <span className="font-headline-lg text-2xl text-secondary font-label-numeric font-bold">{fillerRate}%</span>
-          </div>
-          <div className="w-px h-10 bg-outline-variant/30 hidden sm:block" />
-          <div className="flex flex-col">
-            <span className="font-label-caps text-[11px] uppercase text-outline font-semibold">Target Trajectory</span>
-            <div className="flex items-center gap-1.5 mt-1">
-              <span className="font-label-numeric-sm text-[11px] px-2 py-0.5 rounded bg-surface-container text-on-surface font-medium">McKinsey</span>
-              <span className="font-label-numeric-sm text-[11px] px-2 py-0.5 rounded bg-surface-container text-on-surface font-medium">Google</span>
-              <span className="font-label-numeric-sm text-[11px] px-2 py-0.5 rounded bg-surface-container text-on-surface font-medium">Goldman</span>
-            </div>
+            <span className="font-headline-lg text-2xl text-secondary font-label-numeric font-bold">{fillerRate}</span>
           </div>
         </div>
       </div>
@@ -133,8 +138,8 @@ export default function HomePage() {
             {/* SVG Visual Telemetry: Logic Mesh */}
             <div className="w-full h-20 bg-surface-container-lowest rounded-lg p-2.5 mb-4 flex flex-col justify-between">
               <div className="flex items-center justify-between">
-                <span className="font-label-caps text-[10px] text-outline uppercase font-semibold">Node Latency Cohesion</span>
-                <span className="font-label-numeric-sm text-[11px] text-secondary font-medium">98.4 ms</span>
+                <span className="font-label-caps text-[10px] text-outline uppercase font-semibold">{roundMetric("technical").label}</span>
+                <span className="font-label-numeric-sm text-[11px] text-secondary font-medium">{roundMetric("technical").value}</span>
               </div>
               <svg className="w-full h-8 text-secondary" fill="none" preserveAspectRatio="none" viewBox="0 0 200 40">
                 <path d="M0 25 C30 10, 50 35, 80 15 C110 -5, 140 38, 170 20 L200 24" stroke="currentColor" strokeLinecap="round" strokeWidth="2" />
@@ -157,7 +162,7 @@ export default function HomePage() {
           <div className="relative z-10 flex flex-col gap-2 pt-2">
             <div className="flex items-center justify-between text-on-surface-variant font-label-numeric-sm text-xs">
               <span className="flex items-center gap-1"><span className="material-symbols-outlined text-[15px]">timer</span> 20-30 mins</span>
-              <span>Avg 82 pts</span>
+              <span>{roundAttempts("technical")}</span>
             </div>
             <button
               onClick={() => navigate("/technical")}
@@ -196,8 +201,8 @@ export default function HomePage() {
             {/* SVG Visual Telemetry: STAR Quadrants */}
             <div className="w-full h-20 bg-surface-container-lowest rounded-lg p-2.5 mb-4 flex flex-col justify-between">
               <div className="flex items-center justify-between">
-                <span className="font-label-caps text-[10px] text-outline uppercase font-semibold">STAR Narrative Balance</span>
-                <span className="font-label-numeric-sm text-[11px] text-primary font-medium">91% Match</span>
+                <span className="font-label-caps text-[10px] text-outline uppercase font-semibold">{roundMetric("hr").label}</span>
+                <span className="font-label-numeric-sm text-[11px] text-primary font-medium">{roundMetric("hr").value}</span>
               </div>
               <div className="grid grid-cols-4 gap-1.5 h-6 items-end">
                 <div className="h-4/6 bg-primary/40 rounded-xs" />
@@ -221,7 +226,7 @@ export default function HomePage() {
           <div className="relative z-10 flex flex-col gap-2 pt-2">
             <div className="flex items-center justify-between text-on-surface-variant font-label-numeric-sm text-xs">
               <span className="flex items-center gap-1"><span className="material-symbols-outlined text-[15px]">timer</span> 15-20 mins</span>
-              <span>Avg 88 pts</span>
+              <span>{roundAttempts("hr")}</span>
             </div>
             <button
               onClick={() => navigate("/hr")}
@@ -260,8 +265,8 @@ export default function HomePage() {
             {/* SVG Visual Telemetry: Decision Decomposition Tree */}
             <div className="w-full h-20 bg-surface-container-lowest rounded-lg p-2.5 mb-4 flex flex-col justify-between">
               <div className="flex items-center justify-between">
-                <span className="font-label-caps text-[10px] text-outline uppercase font-semibold">MECE Tree Rigor</span>
-                <span className="font-label-numeric-sm text-[11px] text-tertiary font-medium">High Confidence</span>
+                <span className="font-label-caps text-[10px] text-outline uppercase font-semibold">{roundMetric("guesstimate").label}</span>
+                <span className="font-label-numeric-sm text-[11px] text-tertiary font-medium">{roundMetric("guesstimate").value}</span>
               </div>
               <svg className="w-full h-8 text-tertiary" fill="none" viewBox="0 0 200 40">
                 <path d="M20 20 H60 M60 20 V8 H120 M60 20 V32 H120 M120 8 H180 M120 32 H180" stroke="currentColor" strokeLinecap="round" strokeWidth="2" />
@@ -287,7 +292,7 @@ export default function HomePage() {
           <div className="relative z-10 flex flex-col gap-2 pt-2">
             <div className="flex items-center justify-between text-on-surface-variant font-label-numeric-sm text-xs">
               <span className="flex items-center gap-1"><span className="material-symbols-outlined text-[15px]">timer</span> 15 mins</span>
-              <span>Avg 79 pts</span>
+              <span>{roundAttempts("guesstimate")}</span>
             </div>
             <button
               onClick={() => navigate("/guesstimate")}
@@ -358,7 +363,7 @@ export default function HomePage() {
           <div className="relative z-10 flex flex-col gap-2 pt-2">
             <div className="flex items-center justify-between text-on-surface-variant font-label-numeric-sm text-xs">
               <span className="flex items-center gap-1"><span className="material-symbols-outlined text-[15px]">flash_on</span> 60 sec blitz</span>
-              <span>Avg 74 pts</span>
+              <span>{roundAttempts("jam")}</span>
             </div>
             <button
               onClick={() => handleStartWithPreset("jam")}
@@ -385,9 +390,6 @@ export default function HomePage() {
                   Today's Recommended AI Challenge
                 </span>
               </div>
-              <span className="font-label-numeric-sm text-[11px] px-2.5 py-0.5 rounded bg-surface-container-highest text-tertiary font-semibold">
-                +45 Elo Pts
-              </span>
             </div>
             <h3 className="font-headline-lg text-lg sm:text-2xl text-on-surface font-semibold tracking-tight mb-2">
               "{challengeTopic}"
@@ -399,14 +401,6 @@ export default function HomePage() {
             {/* Real-Time Context Benchmark Strip */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3 bg-surface-container rounded-lg mb-6">
               <div className="flex flex-col">
-                <span className="font-label-caps text-[10px] uppercase text-outline font-semibold">Target Clarity</span>
-                <span className="font-label-numeric text-sm text-on-surface font-bold">≥ 88 / 100</span>
-              </div>
-              <div className="flex flex-col">
-                <span className="font-label-caps text-[10px] uppercase text-outline font-semibold">Allowed Jargon Spikes</span>
-                <span className="font-label-numeric text-sm text-secondary font-bold">Max 2 Terms</span>
-              </div>
-              <div className="flex flex-col">
                 <span className="font-label-caps text-[10px] uppercase text-outline font-semibold">Optimum Delivery</span>
                 <span className="font-label-numeric text-sm text-tertiary font-bold">{wpm} WPM (±10)</span>
               </div>
@@ -414,20 +408,9 @@ export default function HomePage() {
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
-            <div className="flex items-center gap-3">
-              <div className="flex -space-x-2">
-                <div className="w-8 h-8 rounded-full bg-secondary/30 ring-2 ring-surface flex items-center justify-center text-xs font-bold text-secondary">
-                  JD
-                </div>
-                <div className="w-8 h-8 rounded-full bg-primary/30 ring-2 ring-surface flex items-center justify-center text-xs font-bold text-primary">
-                  SK
-                </div>
-                <div className="w-8 h-8 rounded-full bg-tertiary/30 ring-2 ring-surface flex items-center justify-center text-xs font-bold text-tertiary">
-                  AL
-                </div>
-              </div>
-              <span className="font-body-sm text-xs text-outline">184 peers attempted today</span>
-            </div>
+            <span className="font-body-sm text-xs text-outline">
+              {summary ? `You've recorded ${summary.total_sessions} ${summary.total_sessions === 1 ? "take" : "takes"} so far` : ""}
+            </span>
 
             <div className="flex items-center gap-2">
               <button
@@ -456,7 +439,6 @@ export default function HomePage() {
               <span className="material-symbols-outlined text-secondary text-[20px]">instant_mix</span>
               <span className="font-headline-sm text-base text-on-surface font-semibold">Arena Presets &amp; Calibration</span>
             </div>
-            <span className="font-label-numeric-sm text-xs text-outline">Profile #09</span>
           </div>
 
           {/* Persona Switcher */}
@@ -514,14 +496,14 @@ export default function HomePage() {
                 <span className="material-symbols-outlined text-[20px]">graphic_eq</span>
               </div>
               <div className="flex flex-col">
-                <span className="text-xs font-semibold text-on-surface">Lossless Acoustic Input</span>
+                <span className="text-xs font-semibold text-on-surface">Microphone</span>
                 <span className="font-label-numeric-sm text-[11px] text-tertiary flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-tertiary" /> 48kHz Low Latency
+                  <span className={`w-1.5 h-1.5 rounded-full ${devices.mic === "granted" ? "bg-tertiary" : "bg-outline"}`} /> {deviceText[devices.mic]}
                 </span>
               </div>
             </div>
             <span className="px-2.5 py-1 rounded bg-surface-container-high text-on-surface-variant text-[11px] font-medium">
-              Calibrated
+              {devices.mic === "granted" ? "Ready" : "Check"}
             </span>
           </div>
 
@@ -532,13 +514,13 @@ export default function HomePage() {
                 <span className="material-symbols-outlined text-[20px]">videocam</span>
               </div>
               <div className="flex flex-col">
-                <span className="text-xs font-semibold text-on-surface">Eye Contact &amp; Posture Tracking</span>
+                <span className="text-xs font-semibold text-on-surface">Camera (eye contact &amp; posture)</span>
                 <span className="font-label-numeric-sm text-[11px] text-secondary flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-secondary" /> Optical Mesh Active
+                  <span className={`w-1.5 h-1.5 rounded-full ${devices.camera === "granted" ? "bg-secondary" : "bg-outline"}`} /> {deviceText[devices.camera]}
                 </span>
               </div>
             </div>
-            <span className="w-2 h-2 rounded-full bg-secondary animate-pulse mr-2" />
+            <span className={`w-2 h-2 rounded-full mr-2 ${devices.camera === "granted" ? "bg-secondary animate-pulse" : "bg-outline"}`} />
           </div>
         </div>
       </div>

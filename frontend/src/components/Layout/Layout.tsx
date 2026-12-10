@@ -1,11 +1,16 @@
 import { useState } from "react";
 import { Link, useLocation, Outlet } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
+import { useBackendHealth, useLiveStats } from "../../hooks/useLiveStats";
+import { readinessLabel } from "../../lib/liveStats";
 
 export default function Layout() {
   const location = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
   const { user, isAuthenticated, logout, openAuthModal } = useAuth();
+  const live = useLiveStats(isAuthenticated);
+  const backendOnline = useBackendHealth();
+  const readiness = live.readiness;
 
   const navItems = [
     { path: "/", label: "Practice Arena", icon: "grid_view" },
@@ -47,7 +52,7 @@ export default function Layout() {
                 Verbal<span className="text-primary">IQ</span>
               </span>
               <span className="font-label-caps text-[10px] text-secondary uppercase tracking-widest font-semibold">
-                AI Coach v2.4
+                AI Coach
               </span>
             </div>
           </Link>
@@ -95,28 +100,19 @@ export default function Layout() {
 
         {/* Telemetry Widgets */}
         <div className="flex flex-col gap-4 px-3">
-          <div className="bg-surface-container rounded-lg p-3.5 border border-outline-variant/30">
-            <div className="flex items-center justify-between mb-2">
-              <span className="font-label-caps text-[10px] uppercase text-outline font-bold">
-                Cognitive Load
-              </span>
-              <span className="font-label-numeric-sm text-[11px] text-tertiary font-semibold">
-                Optimal 42%
-              </span>
-            </div>
-            <div className="w-full bg-surface-container-highest h-1.5 rounded-full overflow-hidden">
-              <div
-                className="bg-tertiary h-full rounded-full transition-all duration-500"
-                style={{ width: "42%" }}
-              />
-            </div>
-          </div>
-
           <div className="flex items-center justify-between text-on-surface-variant text-xs pt-2 border-t border-outline-variant/30">
             <span>Engine Status</span>
-            <span className="flex items-center gap-1.5 font-label-numeric-sm text-[11px] text-secondary font-medium">
-              <span className="w-1.5 h-1.5 rounded-full bg-secondary" />
-              Online
+            <span
+              className={`flex items-center gap-1.5 font-label-numeric-sm text-[11px] font-medium ${
+                backendOnline === false ? "text-error" : backendOnline ? "text-secondary" : "text-outline"
+              }`}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  backendOnline === false ? "bg-error" : backendOnline ? "bg-secondary" : "bg-outline"
+                }`}
+              />
+              {backendOnline === null ? "Checking…" : backendOnline ? "Online" : "Offline"}
             </span>
           </div>
         </div>
@@ -135,20 +131,12 @@ export default function Layout() {
               <span className="material-symbols-outlined text-[20px]">menu</span>
             </button>
 
-            <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-surface-container border border-outline-variant/40">
-              <span className="material-symbols-outlined text-[18px] text-secondary">
-                tune
-              </span>
-              <span className="font-label-caps text-[11px] uppercase text-on-surface tracking-wider font-semibold">
-                Mode:
-              </span>
-              <span className="text-xs text-secondary font-medium">
-                Adaptive JAM & Technical
-              </span>
-            </div>
-
             <span className="font-label-numeric-sm text-[11px] px-2.5 py-0.5 rounded-full bg-surface-container-high text-primary border border-primary/20">
-              {isAuthenticated ? "Tier 3 Candidate" : "Guest Sandbox"}
+              {!isAuthenticated
+                ? "Guest Sandbox"
+                : readiness
+                ? readinessLabel(readiness.attempted_count, readiness.ready_count, readiness.total_rounds)
+                : "…"}
             </span>
           </div>
 
@@ -161,12 +149,14 @@ export default function Layout() {
               <span>Quick Launch</span>
             </Link>
 
-            <div className="hidden sm:flex items-center gap-2 px-3 py-1 rounded-lg bg-surface-container-high border border-outline-variant/40">
-              <span className="text-sm">🔥</span>
-              <span className="font-label-numeric-sm text-xs text-on-surface font-medium">
-                14 Days Streak
-              </span>
-            </div>
+            {isAuthenticated && live.streakDays > 0 && (
+              <div className="hidden sm:flex items-center gap-2 px-3 py-1 rounded-lg bg-surface-container-high border border-outline-variant/40">
+                <span className="text-sm">🔥</span>
+                <span className="font-label-numeric-sm text-xs text-on-surface font-medium">
+                  {live.streakDays} {live.streakDays === 1 ? "Day" : "Days"} Streak
+                </span>
+              </div>
+            )}
 
             <div className="h-5 w-px bg-outline-variant/30 hidden sm:block" />
 

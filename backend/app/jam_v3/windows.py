@@ -68,6 +68,20 @@ def count_repeats(words: Sequence[Word]) -> int:
     return sum(1 for a, b in zip(toks, toks[1:]) if a and a == b)
 
 
+def stutter_events(words: Sequence[Word]) -> List[Dict]:
+    """Timed stutter events for the report. Owner decision 2026-12-11: stutter events are shown AND
+    lower the fluency score. Only word repetitions are detected today (SEP-28k WordRep F1 .81);
+    blocks, prolongations and sound repetitions join this list once a detector reaches held-out
+    F1 >= .5 (evals/stutter_head.py is at .35-.40), so users are not penalised for false alarms."""
+    out = []
+    for a, b in zip(words, words[1:]):
+        t = norm(a.text)
+        if t and t == norm(b.text):
+            out.append({"type": "word_repetition", "start_s": round(a.start, 2), "end_s": round(b.end, 2),
+                        "text": f"{a.text} {b.text}"})
+    return out
+
+
 def mattr(words: Sequence[Word], w: int = 25) -> float:
     toks = [norm(x.text) for x in words if norm(x.text)]
     if not toks:
@@ -133,6 +147,7 @@ def session_metrics(words: Sequence[Word], duration_s: float) -> Dict:
     speech_s = (words[-1].end - words[0].start) if words else 0.0
     lead = words[0].start if words else duration_s
     fillers = count_fillers(words)
+    events = stutter_events(words)
     return {
         "duration_s": round(duration_s, 2),
         "n_words": len(words),
@@ -141,6 +156,8 @@ def session_metrics(words: Sequence[Word], duration_s: float) -> Dict:
         "fillers": fillers,
         "filler_count": sum(fillers.values()),
         "repeats": count_repeats(words),
+        "stutter_events": events,
+        "stutter_count": len(events),
         "pause_total_s": round(sum(p.dur for p in ps if p.dur >= HESITATION_PAUSE), 2),
         "longest_pause_s": round(max((p.dur for p in ps), default=0.0), 2),
         "freezes": sum(1 for p in ps if p.dur >= FREEZE_PAUSE),

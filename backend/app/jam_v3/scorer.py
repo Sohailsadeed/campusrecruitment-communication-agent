@@ -22,8 +22,9 @@ def score(session: Dict[str, Any], windows: Sequence[WindowMetrics], affect: Seq
           content: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     dur_min = max(session["duration_s"] / 60.0, 1e-6)
     fpm = session["filler_count"] / dur_min
-    rpm = session["repeats"] / dur_min
-    fluency = 100 - 6 * fpm - 8 * rpm
+    # Every stutter event (see windows.stutter_events) costs fluency, like a repeat did before.
+    spm = session.get("stutter_count", session["repeats"]) / dur_min
+    fluency = 100 - 6 * fpm - 8 * spm
 
     wpm = session["wpm"]
     pace = 100 - (max(0, 120 - wpm) * 1.2 + max(0, wpm - 170) * 1.0)

@@ -136,3 +136,14 @@ def test_progress_file_roundtrip(tmp_path: Path):
     persist.write_progress(p, {"stage": "speech", "dimensions": {"pace": 80.0}, "done": False})
     assert persist.read_progress(42, tmp_path)["dimensions"] == {"pace": 80.0}
     assert persist.read_progress(43, tmp_path) is None
+
+
+def test_stutter_events_shown_and_lower_fluency():
+    from app.jam_v3.windows import stutter_events
+    ev = stutter_events(WORDS)
+    assert len(ev) == count_repeats(WORDS) and ev[0]["type"] == "word_repetition"
+    s = session_metrics(WORDS, 600.0)
+    assert s["stutter_count"] == len(ev) and s["stutter_events"] == ev
+    base = scorer.score(dict(s, stutter_count=0), window_metrics(WORDS, 600.0), [])["dimensions"]["fluency"]
+    hit = scorer.score(s, window_metrics(WORDS, 600.0), [])["dimensions"]["fluency"]
+    assert hit < base

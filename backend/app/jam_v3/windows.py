@@ -31,12 +31,29 @@ def pauses_between(words: Sequence[Word], min_gap: float = MICRO_PAUSE) -> List[
     return [Pause(a.end, b.start) for a, b in zip(words, words[1:]) if b.start - a.end >= min_gap]
 
 
+# "like" is a filler (discourse marker / quotative) unless it is the verb: "I like", "would like".
+_LIKE_VERB_BEFORE = {"i", "you", "we", "they", "would", "to", "dont", "didnt", "doesnt", "really", "also",
+                     "might", "may", "id", "youd", "wed", "theyd", "just", "feel", "feels", "felt", "look", "looks", "looked",
+                     "seem", "seems", "sound", "sounds"}
+
+
+def _like_is_filler(words: Sequence[Word], i: int) -> bool:
+    if i == 0:
+        return True
+    prev_raw = words[i - 1].text.rstrip()
+    if prev_raw[-1:] in ",.?!;:":
+        return True
+    return norm(prev_raw).replace("'", "") not in _LIKE_VERB_BEFORE
+
+
 def count_fillers(words: Sequence[Word]) -> Dict[str, int]:
     toks = [norm(w.text) for w in words]
     out: Dict[str, int] = {}
-    for t in toks:
+    for i, t in enumerate(toks):
         if t in HESITATIONS:
             out[t] = out.get(t, 0) + 1
+        elif t == "like" and _like_is_filler(words, i):
+            out["like"] = out.get("like", 0) + 1
     text = " " + " ".join(toks) + " "
     for p in ("you know", "i mean", "kind of", "sort of", "you see"):
         c = text.count(" " + p + " ")

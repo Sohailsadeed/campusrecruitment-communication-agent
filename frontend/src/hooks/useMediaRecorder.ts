@@ -9,24 +9,37 @@ interface UseMediaRecorderResult {
   videoBlob: Blob | null;
   videoUrl: string | null;
   elapsedMs: number;
+  /** Max take length in ms. */
+  maxMs: number;
+  /** True when the take was stopped by the timer rather than the user. */
+  autoStopped: boolean;
   init: () => Promise<void>;
   start: () => void;
   stop: () => void;
   reset: () => void;
 }
 
-export function useMediaRecorder(): UseMediaRecorderResult {
+interface UseMediaRecorderOptions {
+  /** Auto-stop the take once this many ms have elapsed. Default 60 s (one JAM round). */
+  maxMs?: number;
+}
+
+export function useMediaRecorder(
+  { maxMs = 60000 }: UseMediaRecorderOptions = {}
+): UseMediaRecorderResult {
   const [status, setStatus] = useState<RecorderStatus>("idle");
   const [error, setError] = useState<string | null>(null);
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [videoBlob, setVideoBlob] = useState<Blob | null>(null);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const [elapsedMs, setElapsedMs] = useState(0);
+  const [autoStopped, setAutoStopped] = useState(false);
 
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const startTimeRef = useRef<number>(0);
   const timerRef = useRef<number | null>(null);
+  const autoStopFiredRef = useRef(false);
 
   const init = useCallback(async () => {
     try {
@@ -78,12 +91,25 @@ export function useMediaRecorder(): UseMediaRecorderResult {
     recorderRef.current = recorder;
     recorder.start(250);
     startTimeRef.current = Date.now();
+    autoStopFiredRef.current = false;
+    setAutoStopped(false);
     setElapsedMs(0);
     setStatus("recording");
     timerRef.current = window.setInterval(() => {
-      setElapsedMs(Date.now() - startTimeRef.current);
+      const elapsed = Date.now() - startTimeRef.current;
+      if (elapsed >= maxMs) {
+        // Clamp so the upload duration reads ~60 s, and stop exactly once.
+        setElapsedMs(maxMs);
+        if (!autoStopFiredRef.current) {
+          autoStopFiredRef.current = true;
+          setAutoStopped(true);
+          if (recorder.state !== "inactive") recorder.stop();
+        }
+        return;
+      }
+      setElapsedMs(elapsed);
     }, 200);
-  }, [stream]);
+  }, [stream, maxMs]);
 
   const stop = useCallback(() => {
     if (recorderRef.current && recorderRef.current.state !== "inactive") {
@@ -100,6 +126,8 @@ export function useMediaRecorder(): UseMediaRecorderResult {
     setVideoBlob(null);
     setVideoUrl(null);
     setElapsedMs(0);
+    setAutoStopped(false);
+    autoStopFiredRef.current = false;
     setStatus("idle");
   }, [stream, videoUrl]);
 
@@ -119,6 +147,8 @@ export function useMediaRecorder(): UseMediaRecorderResult {
     videoBlob,
     videoUrl,
     elapsedMs,
+    maxMs,
+    autoStopped,
     init,
     start,
     stop,

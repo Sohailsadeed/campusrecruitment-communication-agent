@@ -1,4 +1,5 @@
 import { useRef, useState, useEffect } from "react";
+import { AnimatePresence } from "framer-motion";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { motion } from "framer-motion";
 import Card from "../Common/Card";
@@ -14,11 +15,34 @@ import { useAnalyzeSession, useUploadSession } from "../../hooks/useSessions";
 import { useTelemetry } from "../../hooks/useTelemetry";
 import LiveConfidenceNeedle from "./LiveConfidenceNeedle";
 
+const JAM_MAX_MS = 60000;
+
+/** Short beep for the final countdown; silent if Web Audio is unavailable. */
+function beep(freq = 880, ms = 120) {
+  try {
+    const Ctx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctx) return;
+    const ctx = new Ctx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.frequency.value = freq;
+    gain.gain.value = 0.08;
+    osc.connect(gain).connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + ms / 1000);
+    osc.onended = () => void ctx.close();
+  } catch {
+    /* ignore */
+  }
+}
+
 export default function RecordingSession() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const recorder = useMediaRecorder();
+  const recorder = useMediaRecorder({ maxMs: JAM_MAX_MS });
   const uploadMutation = useUploadSession();
   const analyzeMutation = useAnalyzeSession();
 
@@ -49,6 +73,27 @@ export default function RecordingSession() {
     "system1" in telemetry ? (telemetry.system1 as System1Nudge | null) : null;
 
   const isUploading = uploadMutation.isPending || analyzeMutation.isPending;
+
+  // Final 5-4-3-2-1 countdown while recording.
+  const secondsLeft = Math.max(
+    0,
+    Math.ceil((recorder.maxMs - recorder.elapsedMs) / 1000)
+  );
+  const countdown =
+    recorder.status === "recording" && secondsLeft >= 1 && secondsLeft <= 5
+      ? secondsLeft
+      : null;
+  const lastBeepRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (countdown === null) {
+      lastBeepRef.current = null;
+      return;
+    }
+    if (lastBeepRef.current !== countdown) {
+      lastBeepRef.current = countdown;
+      beep(countdown === 1 ? 1320 : 880);
+    }
+  }, [countdown]);
 
   async function handleUpload() {
     if (!recorder.videoBlob) return;
@@ -109,6 +154,23 @@ export default function RecordingSession() {
               centered={faceState.centered}
             />
           ) : null}
+          <AnimatePresence>
+            {countdown !== null ? (
+              <motion.div
+                key={countdown}
+                initial={{ opacity: 0, scale: 1.4 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.7 }}
+                transition={{ duration: 0.25 }}
+                className="pointer-events-none absolute inset-0 flex items-center justify-center"
+                aria-live="assertive"
+              >
+                <span className="text-[9rem] leading-none font-black text-white drop-shadow-[0_4px_24px_rgba(0,0,0,0.6)] tabular-nums">
+                  {countdown}
+                </span>
+              </motion.div>
+            ) : null}
+          </AnimatePresence>
         </div>
 
         {/* Live Confidence & Affective Telemetry Needle */}
@@ -125,6 +187,8 @@ export default function RecordingSession() {
           <RecordingControls
             status={recorder.status}
             elapsedMs={recorder.elapsedMs}
+            maxMs={recorder.maxMs}
+            autoStopped={recorder.autoStopped}
             onInit={recorder.init}
             onStart={recorder.start}
             onStop={recorder.stop}

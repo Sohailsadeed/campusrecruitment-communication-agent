@@ -5,6 +5,10 @@ import type { RecorderStatus } from "../../hooks/useMediaRecorder";
 interface RecordingControlsProps {
   status: RecorderStatus;
   elapsedMs: number;
+  /** Take length limit in ms (default 60 s). */
+  maxMs?: number;
+  /** True when the timer ended the take. */
+  autoStopped?: boolean;
   onInit: () => void;
   onStart: () => void;
   onStop: () => void;
@@ -25,6 +29,8 @@ function formatDuration(ms: number): string {
 export default function RecordingControls({
   status,
   elapsedMs,
+  maxMs = 60000,
+  autoStopped = false,
   onInit,
   onStart,
   onStop,
@@ -33,11 +39,14 @@ export default function RecordingControls({
   uploading,
 }: RecordingControlsProps) {
   const seconds = elapsedMs / 1000;
-  const targetPct = Math.min(100, (seconds / 60) * 100);
+  const maxSeconds = maxMs / 1000;
+  const targetPct = Math.min(100, (seconds / maxSeconds) * 100);
+  const secondsLeft = Math.max(0, Math.ceil(maxSeconds - seconds));
 
   // JAM Target Status
-  const inZone = seconds >= 45 && seconds <= 60;
-  const overTime = seconds > 60;
+  const timesUp = autoStopped && status === "stopped";
+  const finalStretch = status === "recording" && secondsLeft <= 5;
+  const inZone = seconds >= 45 && seconds <= maxSeconds;
 
   return (
     <div className="space-y-4">
@@ -46,18 +55,24 @@ export default function RecordingControls({
         <div className="flex items-center justify-between text-xs">
           <span className="flex items-center gap-1.5 font-semibold text-slate-700">
             <Clock className="w-3.5 h-3.5 text-violet-600" />
-            JAM Target: 60 Seconds
+            JAM Round: {Math.round(maxSeconds)} Seconds
           </span>
           <span
             className={`font-semibold ${
-              overTime
-                ? "text-amber-600 animate-pulse font-bold"
+              timesUp
+                ? "text-amber-600 font-bold"
+                : finalStretch
+                ? "text-rose-600 animate-pulse font-bold"
                 : inZone
                 ? "text-emerald-600 font-bold"
                 : "text-slate-500"
             }`}
           >
-            {overTime ? "Over 60s!" : inZone ? "Golden Zone (45-60s)" : `${Math.round(seconds)}s / 60s`}
+            {timesUp
+              ? "Time's up"
+              : status === "recording"
+              ? `${secondsLeft}s left${inZone ? " \u00b7 Golden Zone" : ""}`
+              : `${Math.round(maxSeconds)}s round`}
           </span>
         </div>
         <div className="w-full bg-slate-100 rounded-full h-2.5 overflow-hidden border border-slate-200 relative">
@@ -65,7 +80,7 @@ export default function RecordingControls({
           <div className="absolute left-[75%] right-0 top-0 bottom-0 bg-emerald-500/20 border-l border-emerald-500/50 pointer-events-none" />
           <div
             className={`h-full transition-all duration-200 rounded-full ${
-              overTime
+              timesUp
                 ? "bg-amber-500"
                 : inZone
                 ? "bg-emerald-500 shadow-xs"

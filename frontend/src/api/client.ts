@@ -9,6 +9,13 @@ export const apiClient = axios.create({
   timeout: 120000,
 });
 
+/** Resolve a backend-relative media path (e.g. /api/technical/audio/x.webm) against the API host. */
+export function mediaUrl(path?: string | null): string | undefined {
+  if (!path) return undefined;
+  if (/^(https?:|blob:|data:)/i.test(path)) return path;
+  const base = (localStorage.getItem("speakflow_api_url") || baseURL).replace(/\/+$/, "");
+  return `${base}${path.startsWith("/") ? "" : "/"}${path}`;
+}
 apiClient.interceptors.request.use((config) => {
   const customUrl = localStorage.getItem("speakflow_api_url");
   if (customUrl) {

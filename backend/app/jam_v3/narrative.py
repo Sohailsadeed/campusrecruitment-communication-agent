@@ -9,7 +9,7 @@ SYSTEM = (
     "You are a campus-placement speaking coach scoring a 1-minute JAM (Just A Minute) talk. "
     "Use only the numbers and transcript given. Be specific and kind. Return JSON only with keys: "
     "summary (2 sentences), strengths (list of 2), improvements (list of 3, each {dimension, issue, drill}), "
-    "content_score (0-100: on-topic, coherent, clear claim), topic_adherence (0-100), "
+    "content_score (0-100: coherent structure, clear claim, supporting reasons or examples; do not judge topic relevance), "
     "rewrites (list of up to 3 weakest sentences, each {quote, better, tip}: quote copied word for word "
     "from the transcript, better = the same idea said more clearly in at most 30 words, "
     "tip = one plain-English tip in at most 15 words a college student understands)."
@@ -37,7 +37,6 @@ def validate(d: Dict[str, Any]) -> Dict[str, Any]:
         "improvements": [{"dimension": str(i.get("dimension", "")), "issue": str(i.get("issue", "")),
                           "drill": str(i.get("drill", ""))} for i in imp],
         "content_score": max(0, min(100, int(float(d.get("content_score", 0) or 0)))),
-        "topic_adherence": max(0, min(100, int(float(d.get("topic_adherence", 0) or 0)))),
         "rewrites": [{"quote": str(r.get("quote", "")).strip(), "better": str(r.get("better", "")).strip(),
                       "tip": str(r.get("tip", "")).strip()}
                      for r in d.get("rewrites", []) or [] if isinstance(r, dict)

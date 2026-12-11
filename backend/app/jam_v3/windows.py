@@ -11,6 +11,20 @@ HESITATIONS = {"um", "umm", "uh", "uhh", "uhm", "er", "erm", "ah", "hmm", "mm", 
 FILLER_PHRASES = ["you know", "i mean", "kind of", "sort of", "you see", "basically", "actually", "like"]
 # "like"/"actually"/"basically" count only when they sit between pauses or start a clause; kept simple here.
 MICRO_PAUSE, HESITATION_PAUSE, FREEZE_PAUSE = 0.3, 0.8, 1.5
+# Utterance-fluency silent-pause threshold (de Jong & Bosker 2013: 250 ms).
+SILENT_PAUSE = 0.25
+
+
+def count_syllables(text: str) -> int:
+    """Heuristic English syllable count (vowel groups), about +/-10% against a dictionary."""
+    t = re.sub(r"[^a-z]", "", text.lower())
+    if not t:
+        return 0
+    if len(t) <= 3:
+        return 1
+    t = re.sub(r"(?:[^laeiouy]es|ed|[^laeiouy]e)$", "", t)
+    t = re.sub(r"^y", "", t)
+    return max(1, len(re.findall(r"[aeiouy]{1,2}", t)))
 
 
 def norm(t: str) -> str:
@@ -151,6 +165,13 @@ def session_metrics(words: Sequence[Word], duration_s: float) -> Dict:
     lead = words[0].start if words else duration_s
     fillers = count_fillers(words)
     events = stutter_events(words)
+    # Standards-based measures (SSI-4 %SS; Skehan/de Jong speed and breakdown).
+    n_syll = sum(count_syllables(w.text) for w in words)
+    phonation_s = sum(max(0.0, w.end - w.start) for w in words)
+    silent = [p.dur for p in pauses_between(words, SILENT_PAUSE)]
+    dmin = max(duration_s / 60.0, 1e-6)
+    hes = sum(1 for w in words if norm(w.text) in HESITATIONS)
+    top3 = sorted((e["end_s"] - e["start_s"] for e in events), reverse=True)[:3]
     return {
         "duration_s": round(duration_s, 2),
         "n_words": len(words),
@@ -167,4 +188,14 @@ def session_metrics(words: Sequence[Word], duration_s: float) -> Dict:
         "hesitation_pauses": sum(1 for p in ps if HESITATION_PAUSE <= p.dur < FREEZE_PAUSE),
         "start_latency_s": round(lead, 2),
         "mattr": mattr(words),
+        "n_syllables": n_syll,
+        "speech_rate_sps": round(n_syll / duration_s, 2) if duration_s > 0 else 0.0,
+        "articulation_rate_sps": round(n_syll / phonation_s, 2) if phonation_s > 0 else 0.0,
+        "phonation_time_ratio": round(min(1.0, phonation_s / duration_s), 3) if duration_s > 0 else 0.0,
+        "silent_pauses_per_min": round(len(silent) / dmin, 1),
+        "mean_silent_pause_s": round(sum(silent) / len(silent), 2) if silent else 0.0,
+        "filled_pauses_per_min": round(hes / dmin, 1),
+        "mean_length_of_run_syl": round(n_syll / (len(silent) + 1), 1) if words else 0.0,
+        "pct_syllables_stuttered": round(100 * len(events) / n_syll, 1) if n_syll else 0.0,
+        "stutter_top3_mean_s": round(sum(top3) / len(top3), 2) if top3 else 0.0,
     }

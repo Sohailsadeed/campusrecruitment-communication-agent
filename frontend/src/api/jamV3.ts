@@ -1,6 +1,6 @@
 import { apiClient } from "./client";
 
-export type JamDimension = "fluency" | "pace" | "pausing" | "prosody" | "confidence" | "content";
+export type JamDimension = "fluency" | "pace" | "pausing" | "sustain" | "prosody" | "confidence" | "content";
 
 export interface JamV3Improvement {
   dimension: string;

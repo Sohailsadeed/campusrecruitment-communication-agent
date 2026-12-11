@@ -19,6 +19,7 @@ const DIMS: { key: JamDimension; label: string }[] = [
   { key: "fluency", label: "Fluency" },
   { key: "pace", label: "Pace" },
   { key: "pausing", label: "Pausing" },
+  { key: "sustain", label: "Sustained speech" },
   { key: "prosody", label: "Prosody" },
   { key: "confidence", label: "Confidence" },
   { key: "content", label: "Content" },

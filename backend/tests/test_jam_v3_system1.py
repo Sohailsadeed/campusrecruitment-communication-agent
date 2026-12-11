@@ -1,7 +1,7 @@
 import numpy as np
 
 from app.jam_v3.contracts import Transcript
-from app.jam_v3.system1 import NUDGES, SR, System1Coach, classify, count_fillers
+from app.jam_v3.system1 import NUDGES, SR, System1Coach, classify, count_fillers, longest_pause
 
 
 class FakeSTT:
@@ -63,12 +63,13 @@ def test_step_rules_only_when_llm_down():
     assert out["words"] == 12 and out["fillers"] == 2 and out["end_sec"] == 5.0
 
 
-def test_step_llm_off_topic_and_nudge():
+def test_step_never_judges_topic():
+    # Topic relevance moved to embedding similarity after the session; an LLM "off topic" is ignored live.
     llm = FakeLLM({"on_topic": False, "nudge": "Link this back to students."})
     c = System1Coach(stt=FakeSTT("the weather in my city has been very sunny lately"), llm=llm, topic="Social media")
     out = c.step(tone(), 5.0)
-    assert out["state"] == "back_to_topic" and out["on_topic"] is False
-    assert out["nudge"] == "Link this back to students."
+    assert out["state"] != "back_to_topic" and "on_topic" not in out
+    assert "back_to_topic" not in NUDGES
 
 
 def test_silence_skips_stt():
@@ -125,3 +126,20 @@ def test_live_like_and_repeats():
     assert count_fillers("it was like so big") == 1
     assert count_fillers("I like dogs and would like cats") == 0
     assert count_repeats("I I went to the the shop") == 2
+
+
+def test_longest_pause_finds_mid_speech_gap():
+    a = np.concatenate([tone(1.5), np.zeros(int(2.5 * SR), np.float32), tone(1.0)])
+    assert 2.3 <= longest_pause(a) <= 2.6
+    assert longest_pause(tone(5.0)) == 0.0
+
+
+def test_mid_speech_pause_forces_keep_talking():
+    text = "social media helps students share notes and find study groups quickly"
+    gap = np.concatenate([tone(1.5), np.zeros(int(2.5 * SR), np.float32), tone(1.0)])
+    out = System1Coach(stt=FakeSTT(text), llm=FakeLLM(fail=True)).step(gap, 0.0)
+    assert out["state"] == "keep_talking" and out["pause_s"] >= 2.0
+    assert out["nudge"] == NUDGES["keep_talking"]
+    short = np.concatenate([tone(2.0), np.zeros(int(1.0 * SR), np.float32), tone(2.0)])
+    out = System1Coach(stt=FakeSTT(text), llm=FakeLLM(fail=True)).step(short, 0.0)
+    assert out["state"] != "keep_talking"

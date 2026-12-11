@@ -50,7 +50,7 @@ def test_scorer_bounds_and_evidence():
                "confidence_score": 60} for w in ws]
     out = scorer.score(s, ws, affect)
     assert set(out["dimensions"]) == set(scorer.DIMENSIONS)
-    assert all(0 <= v <= 100 for v in out["dimensions"].values())
+    assert all(0 <= v <= 100 for v in out["dimensions"].values() if v is not None)
     assert out["evidence"]["pausing"][0] == 0  # the 1.9 s freeze sits in window 0
     assert out["weakest"] in scorer.DIMENSIONS
     assert scorer.score(s, ws, affect, content={"score": 90})["dimensions"]["content"] == 90
@@ -66,7 +66,7 @@ def test_narrative_validate_clamps_and_trims():
                             "improvements": [{"dimension": "pace", "issue": "x", "drill": "y"}, "bad"],
                             "content_score": 140, "topic_adherence": "55"})
     assert d["summary"] == "ok" and len(d["strengths"]) == 3 and len(d["improvements"]) == 1
-    assert d["content_score"] == 100 and d["topic_adherence"] == 55
+    assert d["content_score"] == 100 and "topic_adherence" not in d  # relevance is embeddings now, not the LLM
 
 
 class FakeSTT:
@@ -144,7 +144,7 @@ def test_stutter_events_shown_and_lower_fluency():
     assert len(ev) == count_repeats(WORDS) and ev[0]["type"] == "word_repetition"
     s = session_metrics(WORDS, 600.0)
     assert s["stutter_count"] == len(ev) and s["stutter_events"] == ev
-    base = scorer.score(dict(s, stutter_count=0), window_metrics(WORDS, 600.0), [])["dimensions"]["fluency"]
+    base = scorer.score(dict(s, stutter_count=0, pct_syllables_stuttered=0.0, stutter_top3_mean_s=0.0), window_metrics(WORDS, 600.0), [])["dimensions"]["fluency"]
     hit = scorer.score(s, window_metrics(WORDS, 600.0), [])["dimensions"]["fluency"]
     assert hit < base
 
@@ -154,11 +154,50 @@ def test_unmeasured_affect_is_null_not_50():
     ws = window_metrics(WORDS, 600.0)
     out = scorer.score(s, ws, [])
     assert out["dimensions"]["prosody"] is None and out["dimensions"]["confidence"] is None
-    assert out["unmeasured"] == ["confidence", "prosody"] and out["weakest"] not in out["unmeasured"]
+    assert out["unmeasured"] == ["confidence", "prosody", "relevance"] and out["weakest"] not in out["unmeasured"]
     d = out["dimensions"]
-    exp = (0.2 * d["fluency"] + 0.15 * d["pace"] + 0.15 * d["pausing"] + 0.2 * d["content"]) / 0.7
+    exp = (0.05 * d["fluency"] + 0.15 * d["pace"] + 0.3 * d["pausing"] + 0.2 * d["sustain"] + 0.05 * d["content"]) / 0.75
     assert abs(out["overall"] - round(exp, 1)) <= 0.1
     # emotion model missing (prosody only): confidence stays null, prosody is scored
     aff = [{"idx": w.idx, "is_speaking": True, "stability_score": 80, "mean_pitch_hz": 150} for w in ws]
     out2 = scorer.score(s, ws, aff)
     assert out2["dimensions"]["prosody"] is not None and out2["dimensions"]["confidence"] is None
+
+
+def test_standards_measures_and_ssi4_tables():
+    s = session_metrics(WORDS, 8.0)
+    assert s["n_syllables"] >= 13 and 0 < s["phonation_time_ratio"] <= 1
+    assert s["pct_syllables_stuttered"] > 0 and s["stutter_top3_mean_s"] > 0
+    assert scorer.ssi4_frequency(0) == 0 and scorer.ssi4_frequency(3.3) == 8 and scorer.ssi4_frequency(8.6) == 14
+    assert scorer.ssi4_frequency(30) == 18
+    assert scorer.ssi4_duration(0) == 0 and scorer.ssi4_duration(1.42) == 6 and scorer.ssi4_duration(0.4) == 2
+    out = scorer.score(s, window_metrics(WORDS, 8.0), [])
+    st = out["standards"]
+    assert out["dimensions"]["fluency"] == round(100 * (1 - st["ssi4_partial"] / 36), 1)
+    assert out["dimensions"]["pausing"] == round(100 * s["phonation_time_ratio"], 1)
+
+
+def test_relevance_embedding_similarity_scores_topic_match():
+    import torch
+    from app.jam_v3 import relevance as R
+    vocab = {"jobs": 0, "students": 1, "smoking": 2, "weather": 3}
+
+    def fake_embed(texts):  # bag-of-words vectors stand in for the sentence model
+        v = torch.zeros(len(texts), len(vocab))
+        for i, t in enumerate(texts):
+            for w in t.lower().split():
+                if w in vocab:
+                    v[i, vocab[w]] += 1
+        return torch.nn.functional.normalize(v + 1e-6, dim=-1)
+
+    assert R.relevance("", "anything") is None and R.relevance("jobs", "") is None
+    on = R.relevance("part-time jobs for students", "jobs help students learn jobs", embed_fn=fake_embed)
+    off = R.relevance("part-time jobs for students", "the weather is sunny weather", embed_fn=fake_embed)
+    assert on["score"] > 90 and off["score"] == 0
+    assert R.to_score(R.REL_LOW) == 0 and R.to_score(R.REL_HIGH) == 100
+    s = session_metrics(WORDS, 8.0)
+    ws = window_metrics(WORDS, 8.0)
+    out = scorer.score(s, ws, [], content={"score": 80}, relevance={"score": 30})
+    assert out["dimensions"]["relevance"] == 30 and "relevance" not in out["unmeasured"]
+    hi = scorer.score(s, ws, [], content={"score": 80}, relevance={"score": 90})["overall"]
+    assert hi > out["overall"]

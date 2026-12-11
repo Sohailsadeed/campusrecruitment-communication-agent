@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from app.jam_v3 import audio as A
+from app.jam_v3 import audio as A, relevance
 from app.jam_v3 import narrative, scorer
 from app.jam_v3.windows import session_metrics, window_metrics
 
@@ -77,7 +77,16 @@ def run(audio_path: Path, *, topic: str = "", settings=None, stt=None, llm=None,
     sess = session_metrics(words, duration)
     wins = window_metrics(words, duration)
     lap("windows")
-    emit("speech", scorer.score(sess, wins, [])["dimensions"], ("fluency", "pace", "pausing"))
+
+    rel = None
+    try:  # topic relevance by embedding similarity; None (unmeasured) when no topic was set
+        rel = relevance.relevance(topic, tr.text, words)
+        stages["relevance"] = "ok" if rel else "no topic"
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("relevance stage failed")
+        stages["relevance"] = f"unavailable: {exc}"
+    lap("relevance")
+    emit("speech", scorer.score(sess, wins, [], relevance=rel)["dimensions"], ("fluency", "pace", "pausing", "sustain"))
 
     try:
         if analyze_prosody is None:
@@ -91,8 +100,8 @@ def run(audio_path: Path, *, topic: str = "", settings=None, stt=None, llm=None,
         affect, stages["affect"] = [], f"unavailable: {exc}"
     lap("affect")
 
-    scores = scorer.score(sess, wins, affect)
-    emit("voice", scores["dimensions"], ("fluency", "pace", "pausing", "prosody", "confidence"))
+    scores = scorer.score(sess, wins, affect, relevance=rel)
+    emit("voice", scores["dimensions"], ("fluency", "pace", "pausing", "sustain", "prosody", "confidence"))
     try:
         legacy = scorer.legacy_score(sess)
     except Exception as exc:  # noqa: BLE001
@@ -109,7 +118,7 @@ def run(audio_path: Path, *, topic: str = "", settings=None, stt=None, llm=None,
                  for w in wins if w.idx in worst_ids]
         narr = narrative.generate(llm, topic, tr.text, sess, scores, worst)
         if narr["content_score"]:
-            scores = scorer.score(sess, wins, affect, content={"score": narr["content_score"]})
+            scores = scorer.score(sess, wins, affect, content={"score": narr["content_score"]}, relevance=rel)
         for r in narr.get("rewrites", []):
             r["start_s"] = narrative.locate(r["quote"], words)
         stages["narrative"] = f"ok ({settings.llm_provider})"
@@ -121,6 +130,7 @@ def run(audio_path: Path, *, topic: str = "", settings=None, stt=None, llm=None,
     aff_by_idx = {a["idx"]: a for a in affect}
     return {
         "pipeline": PIPELINE_VERSION,
+        "relevance": rel,
         "audio": {"duration_s": round(duration, 2), "snr_db": snr, "would_denoise": would_denoise},
         "transcript": {"text": tr.text, "provider": tr.provider, "model": tr.model,
                        "words": [w.__dict__ for w in words]},

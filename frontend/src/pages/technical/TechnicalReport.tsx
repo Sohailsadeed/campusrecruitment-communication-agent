@@ -1,6 +1,7 @@
 import { useEffect, useState, useRef } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { getTechnicalReport, TechnicalReportResponse } from "../../api/technical";
+import { mediaUrl } from "../../api/client";
 
 export default function TechnicalReport() {
   const { sessionId } = useParams<{ sessionId: string }>();
@@ -485,7 +486,7 @@ export default function TechnicalReport() {
                           <div className="p-2.5 rounded-lg bg-surface-container border border-secondary/20 flex items-center gap-3">
                             <audio
                               controls
-                              src={q.audio_url}
+                              src={mediaUrl(q.audio_url)}
                               className="w-full h-8 max-w-md accent-secondary"
                             />
                             <span className="text-[11px] text-on-surface-variant font-medium hidden sm:inline">

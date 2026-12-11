@@ -101,10 +101,30 @@ sequenceDiagram
 
 ---
 
+### 2b. JAM v3: Live Coaching and Calibrated Scoring
+JAM v3 (`backend/app/jam_v3/`) replaces the penalty math above with measured dimensions and live coaching:
+- **Live System-1 coach** over LiveKit: 10 s windows drive nudges (fewer fillers, keep talking, slow down, on track), with a 60 s timer and a 5-4-3-2-1 countdown.
+- **Post-session report** scored on 0-100 dimensions: Fluency (SSI-4 frequency and duration), Pace, Pausing (phonation-time ratio), Sustained speech, Prosody and Confidence (wav2vec2 affect), Content, and Topic relevance (MiniLM similarity to the prompt). An unmeasured dimension is `null`, never a made-up 50, and Overall re-weights over what was measured.
+- **Calibrated against real examiners:** on S&I Corpus 2025 (171 dev clips), Overall agrees with the examiner holistic mark at r = .47, up from .36 before calibration. Pausing (.51) and Sustained speech (.46) carry most of the signal.
+- **STT:** Sarvam saaras:v4 or local CrisperWhisper (low-VRAM defaults for 8 GB GPUs).
+- Full method and numbers are in **[EVALS.md](EVALS.md)**.
+
 ### 3. Authentication & PostgreSQL Sandbox
 - **Encrypted JWT Authentication**: Clean login and signup flow stored in PostgreSQL.
 - **Landing Gatekeeper**: Automatic route protection routing unauthenticated visitors to `/login` before accessing the studio.
 - **Sandbox Isolation**: Resumes, progress trends, and interview histories are strictly sandboxed per authenticated user.
+
+---
+
+## Evaluations
+Every JAM v3 detector and score is checked against human labels. See **[EVALS.md](EVALS.md)** for the approach and full results.
+
+| Eval | Result |
+|---|---|
+| Filler and repetition detection (SEP-28k) | F1 .79 / .81 |
+| Stutter head, held-out shows (SEP-28k) | AUC .75 to .79 |
+| Overall score vs S&I examiner marks | r .36, rising to .47 after calibration |
+| Topic relevance (own prompt vs other) | Correct in 97% of clips |
 
 ---
 

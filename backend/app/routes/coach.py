@@ -154,6 +154,9 @@ async def create_plan(
                 "tech_sessions": history.get("technical", {}).get("completed_count", 0),
                 "guesstimate_sessions": history.get("guesstimate", {}).get("completed_count", 0),
                 "hr_sessions": history.get("hr", {}).get("completed_count", 0),
+                "recent_window_per_round": history.get("recent_window_per_round"),
+                "sessions_considered": history.get("sessions_considered"),
+                "total_sessions": history.get("total_sessions"),
             },
         },
     )

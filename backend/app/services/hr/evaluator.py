@@ -35,6 +35,15 @@ def _get_llm():
                 max_tokens=2500,
                 temperature=0.6,
             )
+        elif (getattr(settings, "llm_provider", "") or "").lower() == "groq" and (env_vals.get("GROQ_API_KEY") or settings.groq_api_key):
+            logger.info("Using Groq LLM: %s", settings.groq_model)
+            _llm = ChatOpenAI(
+                model=settings.groq_model,
+                api_key=env_vals.get("GROQ_API_KEY") or settings.groq_api_key,
+                base_url=settings.groq_base_url,
+                max_tokens=2048,
+                temperature=0.7,
+            )
         else:
             ollama_api_base = settings.ollama_base_url.rstrip("/")
             if not ollama_api_base.endswith("/v1"):

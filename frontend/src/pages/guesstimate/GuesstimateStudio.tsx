@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { useLiveKitTranscription } from "../../hooks/useLiveKitTranscription";
 import { useNavigate, useParams, useSearchParams, Link } from "react-router-dom";
 import {
   getGuesstimateMetadata,
@@ -94,10 +95,10 @@ export default function GuesstimateStudio() {
   // Voice recording state
   const [isRecording, setIsRecording] = useState(false);
   const [recordedAudioBlob, setRecordedAudioBlob] = useState<Blob | null>(null);
-  const recognitionRef = useRef<any>(null);
+  const micStreamRef = useRef<MediaStream | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
-  const baseTextRef = useRef<string>("");
+  const answerRef = useRef<string>("");
 
   // 1. Fetch metadata on mount
   useEffect(() => {
@@ -162,30 +163,81 @@ export default function GuesstimateStudio() {
     return () => clearInterval(timer);
   }, [sessionId, isRestoring]);
 
-  // 5. Speech Recognition setup
+  // Voice-only answers: mic -> LiveKit room -> interview-stt agent -> final transcripts.
   useEffect(() => {
-    const SpeechRecognition =
-      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (SpeechRecognition) {
-      const recognition = new SpeechRecognition();
-      recognition.continuous = true;
-      recognition.interimResults = true;
-      recognition.lang = "en-US";
+    answerRef.current = answerText;
+  }, [answerText]);
 
-      recognition.onresult = (event: any) => {
-        let sessionTranscript = "";
-        for (let i = 0; i < event.results.length; i++) {
-          sessionTranscript += event.results[i][0].transcript;
-        }
-        const base = baseTextRef.current;
-        setAnswerText(base ? `${base} ${sessionTranscript.trimStart()}` : sessionTranscript);
+  const liveStt = useLiveKitTranscription({
+    round: "guesstimate",
+    sessionId,
+    onFinal: (text) => {
+      const prev = answerRef.current.trim();
+      const next = prev ? `${prev} ${text}` : text;
+      answerRef.current = next;
+      setAnswerText(next);
+    },
+  });
+
+  useEffect(
+    () => () => {
+      micStreamRef.current?.getTracks().forEach((t) => t.stop());
+      micStreamRef.current = null;
+    },
+    []
+  );
+
+  /** Stop the mic; resolves with the recorded audio once the last transcript has arrived. */
+  const stopRecording = async (): Promise<Blob | null> => {
+    const rec = mediaRecorderRef.current;
+    mediaRecorderRef.current = null;
+    const blobP = new Promise<Blob | null>((resolve) => {
+      if (!rec || rec.state === "inactive") return resolve(null);
+      rec.onstop = () => {
+        const blob = new Blob(audioChunksRef.current, { type: "audio/webm" });
+        setRecordedAudioBlob(blob);
+        resolve(blob);
       };
+      rec.stop();
+    });
+    setIsRecording(false);
+    const [blob] = await Promise.all([blobP, liveStt.stop()]);
+    micStreamRef.current?.getTracks().forEach((t) => t.stop());
+    micStreamRef.current = null;
+    return blob;
+  };
 
-      recognition.onerror = () => setIsRecording(false);
-      recognition.onend = () => setIsRecording(false);
-      recognitionRef.current = recognition;
+  const startRecording = async () => {
+    setErrorMsg(null);
+    setRecordedAudioBlob(null);
+    audioChunksRef.current = [];
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (err) {
+      console.warn("Microphone access failed:", err);
+      setErrorMsg("Microphone access is required. This round is voice-only, so allow the microphone and try again.");
+      return;
     }
-  }, []);
+    micStreamRef.current = stream;
+    try {
+      const recorder = new MediaRecorder(stream);
+      recorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) audioChunksRef.current.push(e.data);
+      };
+      recorder.start(250);
+      mediaRecorderRef.current = recorder;
+    } catch (err) {
+      console.warn("Could not start MediaRecorder for audio playback:", err);
+    }
+    try {
+      await liveStt.start(stream);
+      setIsRecording(true);
+    } catch {
+      await stopRecording();
+      setErrorMsg("Could not connect to the voice service. Check your connection and try again.");
+    }
+  };
 
   const handleShuffle = async () => {
     setIsShuffling(true);
@@ -217,35 +269,9 @@ export default function GuesstimateStudio() {
 
   const toggleRecording = async () => {
     if (isRecording) {
-      if (recognitionRef.current) recognitionRef.current.stop();
-      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
-        mediaRecorderRef.current.stop();
-      }
-      setIsRecording(false);
+      await stopRecording();
     } else {
-      baseTextRef.current = answerText.trim();
-      setErrorMsg(null);
-      audioChunksRef.current = [];
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        const recorder = new MediaRecorder(stream);
-        recorder.ondataavailable = (e) => {
-          if (e.data.size > 0) audioChunksRef.current.push(e.data);
-        };
-        recorder.onstop = () => {
-          const blob = new Blob(audioChunksRef.current, { type: "audio/webm" });
-          setRecordedAudioBlob(blob);
-          stream.getTracks().forEach((track) => track.stop());
-        };
-        recorder.start(250);
-        mediaRecorderRef.current = recorder;
-
-        if (recognitionRef.current) recognitionRef.current.start();
-        setIsRecording(true);
-      } catch (err) {
-        console.warn("Microphone access failed:", err);
-        setErrorMsg("Microphone permission denied. You can continue by typing in the scratchpad.");
-      }
+      await startRecording();
     }
   };
 
@@ -271,7 +297,6 @@ export default function GuesstimateStudio() {
       setActiveQuestion(res.question);
       setElapsedSeconds(0);
       setAnswerText("");
-      baseTextRef.current = "";
       setRecordedAudioBlob(null);
       localStorage.setItem("speakflow_active_guesstimate_session", String(res.session_id));
       handleSpeakQuestion(res.question);
@@ -283,17 +308,15 @@ export default function GuesstimateStudio() {
   };
 
   const handleSubmit = async () => {
-    if (!sessionId || !answerText.trim()) {
+    if (!sessionId) return;
+    let audioBlob = recordedAudioBlob;
+    if (isRecording) {
+      audioBlob = (await stopRecording()) ?? audioBlob;
+    }
+    const finalAnswer = answerRef.current.trim();
+    if (!finalAnswer) {
       setErrorMsg("Please provide your calculation and breakdown before submitting.");
       return;
-    }
-
-    if (isRecording) {
-      if (recognitionRef.current) recognitionRef.current.stop();
-      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
-        mediaRecorderRef.current.stop();
-      }
-      setIsRecording(false);
     }
     if (isSpeaking) {
       window.speechSynthesis.cancel();
@@ -306,9 +329,9 @@ export default function GuesstimateStudio() {
     try {
       const res = await submitGuesstimateAnswer(
         sessionId,
-        answerText.trim(),
+        finalAnswer,
         approachType,
-        recordedAudioBlob
+        audioBlob
       );
       localStorage.removeItem("speakflow_active_guesstimate_session");
       navigate(`/guesstimate/report/${res.session_id}`);
@@ -763,17 +786,20 @@ export default function GuesstimateStudio() {
         </div>
 
         {/* Articulation Text Area */}
-        <textarea
-          rows={10}
-          value={answerText}
-          onChange={(e) => setAnswerText(e.target.value)}
-          placeholder="Speak into your microphone or structure your breakdown here:
-1. Clarifications & Scope: (e.g., Focus on India, retail consumer sales, annual volume)
-2. Formula / MECE Tree: Total = Population × Target Demographic % × Penetration % × Frequency
-3. Assumptions & Calculations: (Walk through the numbers step-by-step...)
-4. Sanity Check: (Why does this final figure make sense?)"
-          className="w-full p-4 rounded-xl bg-surface-container border border-outline-variant/40 text-on-surface text-sm font-mono leading-relaxed focus:outline-none focus:border-tertiary transition-colors resize-y min-h-[220px]"
-        />
+        <div
+          aria-live="polite"
+          className="w-full p-4 rounded-xl bg-surface-container border border-outline-variant/40 text-on-surface text-sm font-mono leading-relaxed focus:border-tertiary transition-colors min-h-[220px] whitespace-pre-wrap overflow-y-auto max-h-[420px] min-h-[160px]"
+        >
+          {answerText ? (
+            answerText
+          ) : (
+            <span className="text-outline">
+              {isRecording
+                ? "Listening... your words appear here as you speak."
+                : "Voice-only round: press the mic and speak your answer. Your transcript appears here."}
+            </span>
+          )}
+        </div>
 
         {/* Action Bottom Strip */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-2">
@@ -786,7 +812,7 @@ export default function GuesstimateStudio() {
           <button
             type="button"
             onClick={handleSubmit}
-            disabled={isSubmitting || !answerText.trim()}
+            disabled={isSubmitting || (!answerText.trim() && !isRecording)}
             className="py-3 px-6 rounded-xl bg-gradient-to-r from-tertiary via-emerald-500 to-teal-500 hover:opacity-95 text-on-tertiary font-headline-sm text-sm font-bold flex items-center justify-center gap-2 shadow-lg shadow-tertiary/20 cursor-pointer disabled:opacity-50"
           >
             {isSubmitting ? (

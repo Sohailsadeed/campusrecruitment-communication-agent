@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from typing import Any, Dict, List, Literal, Optional, TypedDict
 
 from langgraph.graph import END, START, StateGraph
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.database.engine import SessionLocal
@@ -22,6 +23,45 @@ from app.models.technical import TechnicalInterview
 from app.services.technical.evaluator import _get_llm
 
 logger = logging.getLogger("speakflow.coach.agent")
+
+# How many of the most recent sessions per round feed the roadmap.
+RECENT_SESSIONS_PER_ROUND = max(1, int(os.getenv("COACH_RECENT_SESSIONS", "5")))
+
+
+def _avg(values: List[float]) -> Optional[float]:
+    vals = [float(v) for v in values if v is not None]
+    return round(sum(vals) / len(vals), 1) if vals else None
+
+
+def _trend(scores: List[float]) -> Optional[float]:
+    """Latest score minus the average of the earlier scores in the window."""
+    if len(scores) < 2:
+        return None
+    prev = scores[:-1]
+    return round(scores[-1] - sum(prev) / len(prev), 1)
+
+
+def _recent(sessions: List[Any], n: int) -> List[Any]:
+    """Keep the n most recent sessions (input is oldest-first)."""
+    return sessions[-n:] if n > 0 else sessions
+
+
+def _jam_v3_scores(db: Session, session_ids: List[int]) -> Dict[int, Dict[str, float]]:
+    """JAM v3 rubric scores (0-100) keyed by session id; empty if the table is absent."""
+    if not session_ids:
+        return {}
+    try:
+        rows = db.execute(
+            text(
+                "SELECT session_id, fluency, pace, pausing, prosody, confidence, content, overall "
+                "FROM jam_scores WHERE session_id IN (" + ",".join(str(int(i)) for i in session_ids) + ")"
+            )
+        ).mappings().all()
+    except Exception as exc:  # table missing on older databases
+        logger.debug("jam_scores unavailable: %s", exc)
+        db.rollback()
+        return {}
+    return {int(r["session_id"]): {k: r[k] for k in r.keys() if k != "session_id"} for r in rows}
 
 
 # ---------------------------------------------------------------------------
@@ -60,47 +100,68 @@ def extract_candidate_history(user_id: int, db: Session) -> Dict[str, Any]:
         .all()
     )
 
-    jam_sessions = [
-        s for s in all_sessions if s.round_type in ("jam", "general", None)
-    ]
-    tech_sessions = [s for s in all_sessions if s.round_type == "technical"]
-    guess_sessions = [s for s in all_sessions if s.round_type == "guesstimate"]
-    hr_sessions = [s for s in all_sessions if s.round_type == "hr"]
+    n = RECENT_SESSIONS_PER_ROUND
+    jam_all = [s for s in all_sessions if s.round_type in ("jam", "general", None)]
+    tech_all = [s for s in all_sessions if s.round_type == "technical"]
+    guess_all = [s for s in all_sessions if s.round_type == "guesstimate"]
+    hr_all = [s for s in all_sessions if s.round_type == "hr"]
 
-    # 1. JAM Telemetry
-    jam_analyses = [s.analysis for s in jam_sessions if s.analysis]
+    jam_v3 = _jam_v3_scores(db, [s.id for s in jam_all])
+
+    def _has_result(s: Any) -> bool:
+        if s.round_type in ("jam", "general", None):
+            return bool(s.analysis) or s.id in jam_v3
+        if s.round_type == "guesstimate":
+            gc = s.guesstimate_detail
+            return s.overall_score is not None or bool(gc and isinstance(gc.evaluation, dict) and gc.evaluation)
+        if s.round_type == "hr":
+            return s.overall_score is not None or (isinstance(s.report, dict) and s.report.get("total_score") is not None)
+        return s.overall_score is not None
+
+    # Only completed sessions count, and only the most recent n per round.
+    jam_sessions = _recent([s for s in jam_all if _has_result(s)], n)
+    tech_sessions = _recent([s for s in tech_all if _has_result(s)], n)
+    guess_sessions = _recent([s for s in guess_all if _has_result(s)], n)
+    hr_sessions = _recent([s for s in hr_all if _has_result(s)], n)
+
+    # 1. JAM Telemetry (JAM v3 rubric scores when present, legacy analysis otherwise)
+    jam_overall: List[float] = []
+    jam_filler: List[float] = []
+    jam_eye: List[float] = []
+    jam_wpm: List[float] = []
+    jam_sub: Dict[str, List[float]] = {k: [] for k in ("fluency", "pace", "pausing", "prosody", "confidence", "content")}
+    for s in jam_sessions:
+        v3 = jam_v3.get(s.id)
+        a = s.analysis
+        if v3 and v3.get("overall") is not None:
+            jam_overall.append(float(v3["overall"]))
+        elif a is not None and a.clarity_score is not None:
+            jam_overall.append(float(a.clarity_score))
+        if v3:
+            for k in jam_sub:
+                if v3.get(k) is not None:
+                    jam_sub[k].append(float(v3[k]))
+        if a is not None:
+            if a.filler_words_count is not None:
+                jam_filler.append(float(a.filler_words_count))
+            if a.eye_contact_percentage is not None:
+                jam_eye.append(float(a.eye_contact_percentage))
+            # speaking_pace is only meaningful as WPM inside a human range
+            if a.speaking_pace is not None and 40 <= float(a.speaking_pace) <= 240:
+                jam_wpm.append(float(a.speaking_pace))
+
     jam_summary = {
-        "attempt_count": len(jam_sessions),
-        "completed_count": len(jam_analyses),
-        "avg_clarity": (
-            round(sum(a.clarity_score for a in jam_analyses) / len(jam_analyses), 1)
-            if jam_analyses
-            else 0.0
-        ),
-        "avg_pace": (
-            round(sum(a.speaking_pace for a in jam_analyses) / len(jam_analyses), 1)
-            if jam_analyses
-            else 0.0
-        ),
-        "avg_filler_words": (
-            round(
-                sum(a.filler_words_count for a in jam_analyses) / len(jam_analyses), 1
-            )
-            if jam_analyses
-            else 0.0
-        ),
-        "avg_eye_contact": (
-            round(
-                sum(a.eye_contact_percentage for a in jam_analyses)
-                / len(jam_analyses),
-                1,
-            )
-            if jam_analyses
-            else 0.0
-        ),
-        "latest_score": (
-            round(jam_analyses[-1].clarity_score, 1) if jam_analyses else None
-        ),
+        "attempt_count": len(jam_all),
+        "completed_count": len(jam_sessions),
+        "sessions_considered": len(jam_sessions),
+        "avg_score": _avg(jam_overall) or 0.0,
+        "avg_clarity": _avg(jam_overall) or 0.0,
+        "latest_score": round(jam_overall[-1], 1) if jam_overall else None,
+        "trend_vs_earlier": _trend(jam_overall),
+        "avg_pace_wpm": _avg(jam_wpm),
+        "avg_filler_words": _avg(jam_filler),
+        "avg_eye_contact": _avg(jam_eye),
+        "rubric_avgs": {k: _avg(v) for k, v in jam_sub.items() if v},
     }
 
     # 2. Technical Telemetry
@@ -128,8 +189,10 @@ def extract_candidate_history(user_id: int, db: Session) -> Dict[str, Any]:
                         )
 
     tech_summary = {
-        "attempt_count": len(tech_sessions),
+        "attempt_count": len(tech_all),
         "completed_count": len(tech_scores),
+        "sessions_considered": len(tech_sessions),
+        "trend_vs_earlier": _trend(tech_scores),
         "avg_score": (
             round(sum(tech_scores) / len(tech_scores), 1) if tech_scores else 0.0
         ),
@@ -177,8 +240,10 @@ def extract_candidate_history(user_id: int, db: Session) -> Dict[str, Any]:
                 sanity_scores.append(float(ev["sanity_check_score"]))
 
     guess_summary = {
-        "attempt_count": len(guess_sessions),
+        "attempt_count": len(guess_all),
         "completed_count": len(guess_scores),
+        "sessions_considered": len(guess_sessions),
+        "trend_vs_earlier": _trend(guess_scores),
         "avg_score": (
             round(sum(guess_scores) / len(guess_scores), 1) if guess_scores else 0.0
         ),
@@ -215,8 +280,10 @@ def extract_candidate_history(user_id: int, db: Session) -> Dict[str, Any]:
             ownership_scores.append(float(rep["avg_ownership_score"]))
 
     hr_summary = {
-        "attempt_count": len(hr_sessions),
+        "attempt_count": len(hr_all),
         "completed_count": len(hr_scores),
+        "sessions_considered": len(hr_sessions),
+        "trend_vs_earlier": _trend(hr_scores),
         "avg_score": (
             round(sum(hr_scores) / len(hr_scores), 1) if hr_scores else 0.0
         ),
@@ -239,6 +306,8 @@ def extract_candidate_history(user_id: int, db: Session) -> Dict[str, Any]:
         "guesstimate": guess_summary,
         "hr": hr_summary,
         "total_sessions": len(all_sessions),
+        "recent_window_per_round": n,
+        "sessions_considered": len(jam_sessions) + len(tech_sessions) + len(guess_sessions) + len(hr_sessions),
     }
 
 
@@ -301,11 +370,11 @@ def diagnose_bottlenecks_node(state: CurriculumState) -> Dict[str, Any]:
     t_data = history.get("technical", {})
     if t_data.get("completed_count", 0) == 0:
         bottlenecks.append({
-            "dimension": "Technical System Architecture Baseline",
+            "dimension": "Technical Fundamentals Baseline",
             "round": "technical",
             "severity": "high",
-            "reason": "Zero technical interviews completed. Architectural communication needs baseline.",
-            "target_metric": "Complete 1 full technical interview across system tradeoffs",
+            "reason": "Zero technical interviews completed. Core CS explanations need a baseline.",
+            "target_metric": "Complete 1 full technical interview on core CS fundamentals",
         })
     else:
         if t_data.get("rambling_rate_percent", 0) > 20.0:
@@ -318,11 +387,11 @@ def diagnose_bottlenecks_node(state: CurriculumState) -> Dict[str, Any]:
             })
         if t_data.get("avg_understanding") is not None and t_data["avg_understanding"] < 75.0:
             bottlenecks.append({
-                "dimension": "System Trade-off Reasoning vs Rote Jargon",
+                "dimension": "Explaining Concepts in Your Own Words",
                 "round": "technical",
                 "severity": "medium",
-                "reason": f"Applied understanding ({t_data['avg_understanding']}) shows textbook definitions over trade-offs.",
-                "target_metric": "Applied trade-off score >= 80, justify architectural compromises",
+                "reason": f"Applied understanding ({t_data['avg_understanding']}) shows memorised definitions over real understanding.",
+                "target_metric": "Applied understanding >= 80, explain with a simple example",
             })
 
     # 3. JAM Delivery & Prosody
@@ -336,7 +405,7 @@ def diagnose_bottlenecks_node(state: CurriculumState) -> Dict[str, Any]:
             "target_metric": "Complete 1 JAM speech session with video and audio tracking",
         })
     else:
-        if j_data.get("avg_filler_words", 0) > 3.0:
+        if (j_data.get("avg_filler_words") or 0) > 3.0:
             bottlenecks.append({
                 "dimension": "Filler Word Eradication & Vocal Pauses",
                 "round": "jam",
@@ -344,14 +413,35 @@ def diagnose_bottlenecks_node(state: CurriculumState) -> Dict[str, Any]:
                 "reason": f"Averaging {j_data['avg_filler_words']} filler words per session. Pauses are filled with vocal crutches.",
                 "target_metric": "Zero filler words, deliberate 1-2s tactical silence",
             })
-        if j_data.get("avg_pace", 145) < 120 or j_data.get("avg_pace", 145) > 165:
+        wpm = j_data.get("avg_pace_wpm")
+        has_rubric_pace = (j_data.get("rubric_avgs") or {}).get("pace") is not None
+        if wpm is not None and not has_rubric_pace and (wpm < 120 or wpm > 165):
             bottlenecks.append({
                 "dimension": "Speaking Pace Modulation",
                 "round": "jam",
                 "severity": "medium",
-                "reason": f"Speaking pace ({j_data['avg_pace']} WPM) is outside the executive sweet spot (135-155 WPM).",
+                "reason": f"Speaking pace ({wpm} WPM) is outside the comfortable range (135-155 WPM).",
                 "target_metric": "Steady cadence between 135 and 155 WPM",
             })
+        rubric = j_data.get("rubric_avgs") or {}
+        jam_labels = {
+            "content": ("Staying On Topic & Content Depth", "Content"),
+            "fluency": ("Fluency & Smooth Delivery", "Fluency"),
+            "pausing": ("Pause Control", "Pausing"),
+            "prosody": ("Vocal Variety & Intonation", "Prosody"),
+            "confidence": ("Confident Delivery", "Confidence"),
+            "pace": ("Pace Control", "Pace"),
+        }
+        for key, (dim, label) in jam_labels.items():
+            val = rubric.get(key)
+            if val is not None and val < 65.0:
+                bottlenecks.append({
+                    "dimension": dim,
+                    "round": "jam",
+                    "severity": "high" if val < 50.0 else "medium",
+                    "reason": f"JAM {label} score averages {val}/100 over the last {j_data.get('sessions_considered')} sessions.",
+                    "target_metric": f"{label} score >= 75",
+                })
 
     # 4. HR Leadership
     h_data = history.get("hr", {})
@@ -384,7 +474,7 @@ def diagnose_bottlenecks_node(state: CurriculumState) -> Dict[str, Any]:
     # If candidate is balanced across all rounds, add mastery challenges
     if not bottlenecks:
         bottlenecks.append({
-            "dimension": "High-Pressure Synthesis & Executive Mastery",
+            "dimension": "Consistency Under Time Pressure",
             "round": "technical",
             "severity": "low",
             "reason": "All round metrics meet or exceed standard placement thresholds. Ready for elite calibration.",
@@ -478,12 +568,12 @@ def _build_deterministic_fallback_roadmap(
         },
         {
             "day_number": 5,
-            "title": "Day 5: Deep Technical Architecture & Trade-Off Defense",
+            "title": "Day 5: Core CS Fundamentals, Explained Concisely",
             "round_type": "technical",
             "drill_route": "/technical",
             "drill_params": {"role": role, "tier": "tier1_product", "max_questions": 4},
-            "focus_dimension": "System Trade-off Articulation & Conciseness",
-            "pedagogical_rationale": "Eliminates rambling; teaches top-line architectural justification before diving into code.",
+            "focus_dimension": "Concise, Example-Driven Explanations",
+            "pedagogical_rationale": "Practise answer-first explanations of DSA, OOP, DBMS and OS basics with one concrete example each.",
             "target_metric_goal": "Technical score >= 85, rambling detected in 0 questions",
             "status": "pending",
             "completed_at": None,
@@ -533,7 +623,10 @@ async def synthesize_roadmap_node(state: CurriculumState) -> Dict[str, Any]:
     history = state.get("history_summary", {})
 
     prompt = f"""You are the SpeakFlow Autonomous Curriculum Coach Agent.
-Analyze the candidate's historical interview metrics and synthesized placement bottlenecks to generate a 7-day personalized interview preparation curriculum.
+Analyze the candidate's RECENT interview metrics (the last {history.get('recent_window_per_round', RECENT_SESSIONS_PER_ROUND)} completed sessions per round; {history.get('sessions_considered', 0)} sessions in total) and the diagnosed bottlenecks to generate a 7-day personalized interview preparation curriculum.
+The candidate is a student / fresher preparing for campus placements: keep drills at fresher level (core CS fundamentals, projects, communication), not senior system design.
+"trend_vs_earlier" is the latest score minus the average of earlier sessions in the window: positive means improving, negative means slipping. Prioritise slipping rounds.
+Every pedagogical_rationale must cite a specific metric from the data below.
 
 CANDIDATE TARGET ROLE: {role}
 
@@ -590,8 +683,28 @@ Return ONLY valid JSON matching this schema:
         import re
 
         llm = _get_llm()
-        response = await asyncio.wait_for(llm.ainvoke(prompt), timeout=25.0)
-        text_content = response.content if hasattr(response, "content") else str(response)
+        try:
+            # JSON mode keeps OpenAI-compatible models (Groq gpt-oss) from emitting malformed JSON.
+            json_llm = llm.bind(
+                response_format={"type": "json_object"},
+                max_tokens=int(os.getenv("COACH_LLM_MAX_TOKENS", "8000")),
+                # gpt-oss spends most tokens on hidden reasoning; keep it short so the JSON fits.
+                **({"reasoning_effort": "low"} if "gpt-oss" in str(getattr(llm, "model_name", "")) else {}),
+            )
+        except Exception:
+            json_llm = llm
+        timeout_s = float(os.getenv("COACH_LLM_TIMEOUT_S", "45"))
+        text_content = ""
+        for attempt in range(2):
+            try:
+                response = await asyncio.wait_for(json_llm.ainvoke(prompt), timeout=timeout_s)
+                text_content = response.content if hasattr(response, "content") else str(response)
+                json.loads(re.search(r"(\{.*\})", text_content.strip(), re.DOTALL).group(1))
+                break
+            except Exception as exc:  # retry once on timeout / bad JSON
+                logger.warning("Curriculum LLM attempt %s failed: %s: %.200s", attempt + 1, type(exc).__name__, exc)
+                if attempt == 1:
+                    raise
 
         # Robust JSON extraction
         clean_json = text_content.strip()
@@ -601,8 +714,12 @@ Return ONLY valid JSON matching this schema:
             parsed = json.loads(candidate_str)
             if isinstance(parsed, dict) and "days" in parsed and len(parsed["days"]) == 7:
                 plan = parsed
+            else:
+                logger.warning("LLM curriculum JSON rejected (days=%s)", len(parsed.get("days", [])) if isinstance(parsed, dict) else type(parsed))
+        else:
+            logger.warning("LLM curriculum response had no JSON object: %.200s", clean_json)
     except Exception as exc:
-        logger.warning("LLM curriculum synthesis fell back to deterministic generator: %s", exc)
+        logger.warning("LLM curriculum synthesis fell back to deterministic generator: %s: %.300s", type(exc).__name__, exc)
 
     if not plan:
         plan = _build_deterministic_fallback_roadmap(role, bottlenecks)

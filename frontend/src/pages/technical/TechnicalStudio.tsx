@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { useLiveKitTranscription } from "../../hooks/useLiveKitTranscription";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   startTechnicalInterview,
@@ -11,43 +12,43 @@ import {
 } from "../../api/technical";
 
 const ROLE_PRESETS = [
-  { label: "Full Stack Engineer", icon: "layers", desc: "React, Node.js, distributed caches, and system design" },
-  { label: "Backend Systems Engineer", icon: "dns", desc: "High-throughput APIs, microservices, and databases" },
-  { label: "Machine Learning Engineer", icon: "neurology", desc: "Model deployment, pipelines, and evaluation" },
-  { label: "DevOps & Cloud Architect", icon: "cloud", desc: "Kubernetes, CI/CD, incident mitigation, and reliability" },
+  { label: "Full Stack Engineer", icon: "layers", desc: "Web basics, REST APIs, databases, and your projects" },
+  { label: "Backend Systems Engineer", icon: "dns", desc: "APIs, DBMS, OS and networking fundamentals" },
+  { label: "Machine Learning Engineer", icon: "neurology", desc: "ML basics, Python, data handling, and your projects" },
+  { label: "DevOps & Cloud Architect", icon: "cloud", desc: "Linux, networking, Git, and cloud fundamentals" },
 ];
 
 export const COMPANY_TIERS = [
   {
     id: "tier1_product",
     name: "FAANG / Tier-1 Product",
-    bar: "Senior Scale & Systems Bar",
+    bar: "Strong CS Fundamentals",
     icon: "hub",
-    desc: "Millions of QPS, low latency, microservices resilience, CAP theorem, and deep fault tolerance.",
+    desc: "Data structures, OS, DBMS and networks explained in depth, plus how familiar systems work.",
     presets: ["Google", "Meta", "Amazon", "Uber"],
   },
   {
     id: "growth_startup",
     name: "High-Growth Startup",
-    bar: "Velocity & Practical Trade-offs",
+    bar: "Practical Basics",
     icon: "bolt",
-    desc: "Rapid feature velocity vs tech debt, pragmatic API design, asynchronous workers, and traffic spikes.",
+    desc: "REST APIs, HTTP, SQL vs NoSQL, Git, debugging, and explaining your projects.",
     presets: ["Stripe", "Airbnb", "Razorpay", "Postman"],
   },
   {
     id: "enterprise_service",
     name: "Enterprise & Service Giants",
-    bar: "Core Fundamentals & SDLC",
+    bar: "Core Fundamentals",
     icon: "corporate_fare",
-    desc: "SOLID OOP design, clean debugging, relational databases (ACID), and robust client contracts.",
+    desc: "OOP pillars, SQL and normalization, SDLC, and your final-year project.",
     presets: ["TCS", "Infosys", "Accenture", "Wipro"],
   },
   {
     id: "early_seed",
     name: "Early-Stage Seed / 0-to-1",
-    bar: "0-to-1 Builder & Ambiguity",
+    bar: "Builder Basics",
     icon: "construction",
-    desc: "End-to-end fullstack ownership, building MVPs with speed, and navigating ambiguous requirements.",
+    desc: "Side projects, how a web app fits together, and how you learn new tools.",
     presets: ["Seed Startup", "Stealth AI", "YC Batch"],
   },
 ];
@@ -92,10 +93,10 @@ export default function TechnicalStudio() {
   const [isRecording, setIsRecording] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [recordedAudioBlob, setRecordedAudioBlob] = useState<Blob | null>(null);
-  const recognitionRef = useRef<any>(null);
+  const micStreamRef = useRef<MediaStream | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
-  const baseTextRef = useRef<string>("");
+  const answerRef = useRef<string>("");
 
   // Check if candidate already has an indexed resume from a prior session
   useEffect(() => {
@@ -163,73 +164,87 @@ export default function TechnicalStudio() {
     return () => clearInterval(timer);
   }, [sessionId]);
 
-  // Speech Recognition setup
+  // Voice-only answers: mic -> LiveKit room -> interview-stt agent -> final transcripts.
   useEffect(() => {
-    const SpeechRecognition =
-      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (SpeechRecognition) {
-      const recognition = new SpeechRecognition();
-      recognition.continuous = true;
-      recognition.interimResults = true;
-      recognition.lang = "en-US";
+    answerRef.current = answerText;
+  }, [answerText]);
 
-      recognition.onresult = (event: any) => {
-        let sessionTranscript = "";
-        for (let i = 0; i < event.results.length; i++) {
-          sessionTranscript += event.results[i][0].transcript;
-        }
-        const base = baseTextRef.current;
-        setAnswerText(base ? `${base} ${sessionTranscript.trimStart()}` : sessionTranscript);
+  const liveStt = useLiveKitTranscription({
+    round: "technical",
+    sessionId,
+    onFinal: (text) => {
+      const prev = answerRef.current.trim();
+      const next = prev ? `${prev} ${text}` : text;
+      answerRef.current = next;
+      setAnswerText(next);
+    },
+  });
+
+  useEffect(
+    () => () => {
+      micStreamRef.current?.getTracks().forEach((t) => t.stop());
+      micStreamRef.current = null;
+    },
+    []
+  );
+
+  /** Stop the mic; resolves with the recorded audio once the last transcript has arrived. */
+  const stopRecording = async (): Promise<Blob | null> => {
+    const rec = mediaRecorderRef.current;
+    mediaRecorderRef.current = null;
+    const blobP = new Promise<Blob | null>((resolve) => {
+      if (!rec || rec.state === "inactive") return resolve(null);
+      rec.onstop = () => {
+        const blob = new Blob(audioChunksRef.current, { type: "audio/webm" });
+        setRecordedAudioBlob(blob);
+        resolve(blob);
       };
+      rec.stop();
+    });
+    setIsRecording(false);
+    const [blob] = await Promise.all([blobP, liveStt.stop()]);
+    micStreamRef.current?.getTracks().forEach((t) => t.stop());
+    micStreamRef.current = null;
+    return blob;
+  };
 
-      recognition.onerror = () => setIsRecording(false);
-      recognition.onend = () => setIsRecording(false);
-      recognitionRef.current = recognition;
+  const startRecording = async () => {
+    setErrorMsg(null);
+    setRecordedAudioBlob(null);
+    audioChunksRef.current = [];
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (err) {
+      console.warn("Microphone access failed:", err);
+      setErrorMsg("Microphone access is required. This round is voice-only, so allow the microphone and try again.");
+      return;
     }
-  }, []);
+    micStreamRef.current = stream;
+    try {
+      const recorder = new MediaRecorder(stream);
+      recorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) audioChunksRef.current.push(e.data);
+      };
+      recorder.start(250);
+      mediaRecorderRef.current = recorder;
+    } catch (err) {
+      console.warn("Could not start MediaRecorder for audio playback:", err);
+    }
+    try {
+      await liveStt.start(stream);
+      setIsRecording(true);
+    } catch {
+      await stopRecording();
+      setErrorMsg("Could not connect to the voice service. Check your connection and try again.");
+    }
+  };
 
   const toggleRecording = async () => {
     if (isRecording) {
-      if (recognitionRef.current) {
-        recognitionRef.current.stop();
-      }
-      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
-        mediaRecorderRef.current.stop();
-      }
-      setIsRecording(false);
+      await stopRecording();
     } else {
-      baseTextRef.current = answerText.trim();
-      setRecordedAudioBlob(null);
-      audioChunksRef.current = [];
-
-      // Start MediaRecorder to capture audio stream for playback in report
-      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-        try {
-          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-          const recorder = new MediaRecorder(stream, { mimeType: "audio/webm" });
-          recorder.ondataavailable = (e) => {
-            if (e.data && e.data.size > 0) {
-              audioChunksRef.current.push(e.data);
-            }
-          };
-          recorder.onstop = () => {
-            const blob = new Blob(audioChunksRef.current, { type: "audio/webm" });
-            setRecordedAudioBlob(blob);
-            stream.getTracks().forEach((track) => track.stop());
-          };
-          recorder.start();
-          mediaRecorderRef.current = recorder;
-        } catch (err) {
-          console.warn("Could not start MediaRecorder for audio playback:", err);
-        }
-      }
-
-      if (recognitionRef.current) {
-        recognitionRef.current.start();
-        setIsRecording(true);
-      } else {
-        alert("Voice recognition is not supported in this browser. Please use Chrome or Edge.");
-      }
+      await startRecording();
     }
   };
 
@@ -335,7 +350,6 @@ export default function TechnicalStudio() {
       setQuestionCount(0);
       setElapsedSeconds(0);
       setAnswerText("");
-      baseTextRef.current = "";
       localStorage.setItem("speakflow_active_technical_session", String(res.session_id));
       if (res.current_question?.text) {
         handleSpeakQuestion(res.current_question.text);
@@ -348,13 +362,15 @@ export default function TechnicalStudio() {
   };
 
   const handleSubmitAnswer = async () => {
-    if (!sessionId || !answerText.trim()) {
+    if (!sessionId) return;
+    let audioBlob = recordedAudioBlob;
+    if (isRecording) {
+      audioBlob = (await stopRecording()) ?? audioBlob;
+    }
+    const finalAnswer = answerRef.current.trim();
+    if (!finalAnswer) {
       setErrorMsg("Please provide an answer before submitting.");
       return;
-    }
-    if (isRecording && recognitionRef.current) {
-      recognitionRef.current.stop();
-      setIsRecording(false);
     }
     if (isSpeaking) {
       window.speechSynthesis.cancel();
@@ -365,7 +381,7 @@ export default function TechnicalStudio() {
     setErrorMsg(null);
 
     try {
-      const res = await submitTechnicalAnswer(sessionId, answerText.trim(), recordedAudioBlob);
+      const res = await submitTechnicalAnswer(sessionId, finalAnswer, audioBlob);
 
       if (res.is_complete && res.report) {
         // Complete -> remove cached active session and go to report
@@ -375,8 +391,7 @@ export default function TechnicalStudio() {
         setCurrentQuestion(res.next_question);
         setQuestionCount(res.question_count);
         setAnswerText("");
-        baseTextRef.current = "";
-        setRecordedAudioBlob(null);
+          setRecordedAudioBlob(null);
         if (res.next_question.text) {
           handleSpeakQuestion(res.next_question.text);
         }
@@ -879,12 +894,12 @@ export default function TechnicalStudio() {
         </div>
 
         <p className="font-headline-md text-lg sm:text-xl text-on-surface font-semibold leading-relaxed">
-          {currentQuestion?.text || "Synthesizing scenario question..."}
+          {currentQuestion?.text || "Preparing your question..."}
         </p>
 
         <div className="flex items-center gap-2 pt-1 border-t border-outline-variant/20 text-[11px] text-outline font-label-caps">
           <span className="material-symbols-outlined text-[14px] text-secondary">verified</span>
-          <span>Grounding: ChromaDB Semantic Resume Chunks & Architecture Scenarios</span>
+          <span>Fresher-level questions grounded in your resume and core fundamentals</span>
         </div>
       </div>
 
@@ -892,7 +907,7 @@ export default function TechnicalStudio() {
       <div className="p-6 rounded-xl bg-surface-container-low border border-outline-variant/30 shadow-xl flex flex-col gap-4">
         <div className="flex items-center justify-between">
           <span className="font-label-caps text-xs uppercase text-outline font-semibold tracking-wider">
-            Your Spoken or Written Response
+            Your Spoken Response
           </span>
           <div className="flex items-center gap-2">
             <button
@@ -912,13 +927,33 @@ export default function TechnicalStudio() {
           </div>
         </div>
 
-        <textarea
-          rows={6}
-          value={answerText}
-          onChange={(e) => setAnswerText(e.target.value)}
-          placeholder="Articulate your thought process clearly. Structure your reasoning, state architectural trade-offs, and reference concrete engineering milestones..."
-          className="w-full p-4 rounded-xl bg-surface-container border border-outline-variant/40 text-on-surface text-sm focus:outline-none focus:border-secondary transition-colors resize-y leading-relaxed font-body-md"
-        />
+        <div
+
+          aria-live="polite"
+
+          className="w-full p-4 rounded-xl bg-surface-container border border-outline-variant/40 text-on-surface text-sm focus:border-secondary transition-colors leading-relaxed font-body-md whitespace-pre-wrap overflow-y-auto max-h-[420px] min-h-[160px]"
+
+        >
+
+          {answerText ? (
+
+            answerText
+
+          ) : (
+
+            <span className="text-outline">
+
+              {isRecording
+
+                ? "Listening... your words appear here as you speak."
+
+                : "Voice-only round: press the mic and speak your answer. Your transcript appears here."}
+
+            </span>
+
+          )}
+
+        </div>
 
         <div className="flex items-center justify-between pt-2">
           <span className="text-xs text-outline font-label-numeric-sm">
@@ -928,7 +963,7 @@ export default function TechnicalStudio() {
           <button
             type="button"
             onClick={handleSubmitAnswer}
-            disabled={isSubmitting || !answerText.trim()}
+            disabled={isSubmitting || (!answerText.trim() && !isRecording)}
             className="px-6 py-2.5 rounded-xl bg-secondary hover:bg-secondary/90 text-on-secondary font-headline-sm text-xs font-bold flex items-center gap-2 transition-all shadow-md shadow-secondary/20 cursor-pointer disabled:opacity-40"
           >
             {isSubmitting ? (

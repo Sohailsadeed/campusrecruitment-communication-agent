@@ -1,6 +1,7 @@
 import { useEffect, useState, useRef } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { getHRReport, HRSessionResponse, HRQuestionItem } from "../../api/hr";
+import { mediaUrl } from "../../api/client";
 
 export default function HRReport() {
   const { sessionId } = useParams<{ sessionId: string }>();
@@ -328,7 +329,7 @@ export default function HRReport() {
                 <div className="flex items-center gap-2 bg-surface-container-high px-3 py-1.5 rounded-lg border border-outline-variant/30 print:hidden">
                   <span className="material-symbols-outlined text-[18px] text-secondary">mic</span>
                   <span className="text-xs font-medium text-on-surface">Your Articulation:</span>
-                  <audio controls src={currentQ.audio_url} className="h-7 w-48 sm:w-56" />
+                  <audio controls src={mediaUrl(currentQ.audio_url)} className="h-7 w-48 sm:w-56" />
                 </div>
               )}
             </div>

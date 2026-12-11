@@ -164,67 +164,67 @@ class ReportSchema(BaseModel):
 # ---------------------------------------------------------
 COMPANY_TIER_PROFILES = {
     "tier1_product": {
-        "title": "FAANG & Tier-1 Product (High Scale & Systems)",
+        "title": "FAANG & Tier-1 Product (Strong Fundamentals)",
         "tone_prompt": (
-            "COMPANY CALIBRATION: FAANG & Tier-1 High-Scale Product (e.g. Google, Meta, Amazon, Uber, Netflix).\n"
-            "DIFFICULTY LEVEL: High / Senior Scale Architecture.\n"
-            "EMPHASIS: Drill down on extreme scale (millions of QPS), distributed systems, fault tolerance, "
-            "asynchronous event streaming, CAP theorem trade-offs, caching invalidation, and defending architectural robustness."
+            "COMPANY CALIBRATION: FAANG & Tier-1 Product campus hiring (e.g. Google, Microsoft, Amazon).\n"
+            "CANDIDATE LEVEL: Final-year student / fresher (0 years of industry experience).\n"
+            "EMPHASIS: Depth on core CS fundamentals (data structures, algorithms and complexity, OS, DBMS, networks, OOP) "
+            "explained clearly with reasoning and simple examples; how a well-known system works at a basic level."
         ),
         "fallbacks": [
-            {"text": "When scaling a distributed backend to millions of concurrent requests, how would you design for fault tolerance and communicate your partition-tolerance trade-offs to the team?", "type": "conceptual"},
-            {"text": "Can you walk through how you would architect a low-latency caching and data invalidation layer across distributed microservices, explaining your consistency model?", "type": "situational"},
-            {"text": "Describe a scenario where a cascading failure or deadlock hit production at scale. How did you triage the root cause, communicate with incident responders, and lead the mitigation?", "type": "situational"},
-            {"text": "How do you evaluate and communicate the architectural trade-off between strict database ACID guarantees versus eventual consistency when designing high-throughput services?", "type": "conceptual"},
-            {"text": "Tell me about a time you had to defend a major architectural redesign or technical migration against pushback from senior peers. How did you articulate the long-term ROI?", "type": "behavioral"},
+            {"text": "Can you explain the difference between a process and a thread, and give a simple everyday example of when you would use each?", "type": "conceptual"},
+            {"text": "How does a hash map store and find values so quickly, and what happens when two keys land in the same bucket?", "type": "conceptual"},
+            {"text": "Walk me through what happens, step by step, when you type a website address into your browser and press Enter.", "type": "conceptual"},
+            {"text": "Pick a project from your coursework or resume. What problem did it solve, how did you structure it, and what would you improve now?", "type": "behavioral"},
+            {"text": "Why do we use indexes in a database, and can you explain one situation where adding an index might not help?", "type": "conceptual"},
         ],
     },
     "growth_startup": {
-        "title": "High-Growth Startup (Velocity & Practical Trade-offs)",
+        "title": "High-Growth Startup (Practical Basics)",
         "tone_prompt": (
-            "COMPANY CALIBRATION: High-Growth Startup (e.g. Stripe, Airbnb, Razorpay, Zepto, Series B+).\n"
-            "DIFFICULTY LEVEL: Upper-Mid / Pragmatic Product Engineering.\n"
-            "EMPHASIS: Rapid feature velocity vs technical debt, practical API design, resilient asynchronous task queues, "
-            "handling sudden traffic spikes under lean team constraints, and articulating pragmatic trade-offs."
+            "COMPANY CALIBRATION: High-Growth Startup campus hiring (e.g. Razorpay, Zepto, Swiggy).\n"
+            "CANDIDATE LEVEL: Final-year student / fresher (0 years of industry experience).\n"
+            "EMPHASIS: Practical fundamentals a fresher uses on day one: REST APIs, HTTP basics, SQL vs NoSQL at a basic level, "
+            "Git, debugging approach, and explaining their own projects clearly."
         ),
         "fallbacks": [
-            {"text": "In a fast-growing startup, how do you decide when to ship a scrappy MVP versus investing in a cleanly abstracted architecture, and how do you communicate that trade-off?", "type": "situational"},
-            {"text": "Can you explain how you would design an asynchronous task queue or webhook delivery system to ensure webhook payloads are delivered reliably without overwhelming the main API?", "type": "conceptual"},
-            {"text": "Tell me about a high-urgency bug or performance regression you diagnosed right before a major release. How did you balance fixing it quickly versus communicating risk to stakeholders?", "type": "behavioral"},
-            {"text": "How do you break down a monolithic component or legacy endpoint into a clean, reusable service while maintaining feature delivery velocity?", "type": "situational"},
-            {"text": "Walk me through how you prioritize technical debt against urgent feature requests when sprint planning with non-technical product managers.", "type": "behavioral"},
+            {"text": "What is a REST API? Explain it using a simple example, like a food ordering app.", "type": "conceptual"},
+            {"text": "When would you choose a SQL database over a NoSQL database for a student project, and why?", "type": "conceptual"},
+            {"text": "Tell me about a project you built. Which part was hardest, and how did you figure it out?", "type": "behavioral"},
+            {"text": "How do you usually find and fix a bug in your code? Walk me through your steps.", "type": "conceptual"},
+            {"text": "Explain what Git branches are and why a team uses them instead of everyone editing the same code.", "type": "conceptual"},
         ],
     },
     "enterprise_service": {
-        "title": "Enterprise & Service-Based (Core Fundamentals & SDLC)",
+        "title": "Enterprise & Service-Based (Core Fundamentals)",
         "tone_prompt": (
-            "COMPANY CALIBRATION: Enterprise & Service Giants (e.g. TCS, Infosys, Wipro, Accenture, Cognizant).\n"
-            "DIFFICULTY LEVEL: Core Fundamentals & Engineering Discipline.\n"
-            "EMPHASIS: Solid software engineering fundamentals, SOLID OOP principles, relational database transactions (ACID), "
-            "API contract stability, systematic debugging, SDLC adherence, and structured stakeholder communication."
+            "COMPANY CALIBRATION: Service company campus hiring (e.g. TCS, Infosys, Wipro, Accenture, Cognizant).\n"
+            "CANDIDATE LEVEL: Final-year student / fresher (0 years of industry experience).\n"
+            "EMPHASIS: Textbook fundamentals asked in campus interviews: OOP pillars, basic SQL and normalization, "
+            "SDLC phases, simple data structures, and clearly explaining a final-year or mini project."
         ),
         "fallbacks": [
-            {"text": "Can you explain how you apply SOLID design principles or clean OOP patterns to make enterprise software modular, maintainable, and easy for other developers to extend?", "type": "conceptual"},
-            {"text": "How do you approach database schema normalization and transactional integrity (ACID) when designing a relational data model for an enterprise client?", "type": "conceptual"},
-            {"text": "Describe your step-by-step methodology when debugging a production defect reported by a client. How do you document your findings and communicate root-cause analysis?", "type": "situational"},
-            {"text": "Tell me about a time you had to adapt to client-mandated architectural guidelines or legacy frameworks. How did you ensure code quality while meeting their specifications?", "type": "behavioral"},
-            {"text": "How do you structure code reviews and unit test coverage across your team to prevent regressions before enterprise staging deployment?", "type": "behavioral"},
+            {"text": "Can you explain the four pillars of object-oriented programming with a simple real-life example for each?", "type": "conceptual"},
+            {"text": "What is normalization in databases, and why do we normalize tables?", "type": "conceptual"},
+            {"text": "What is the difference between an array and a linked list, and when would you prefer one over the other?", "type": "conceptual"},
+            {"text": "Explain your final-year or mini project: what it does, the technologies you used, and your role in it.", "type": "behavioral"},
+            {"text": "Can you briefly explain the phases of the software development life cycle?", "type": "conceptual"},
         ],
     },
     "early_seed": {
-        "title": "Early-Stage Seed / 0-to-1 (Ownership & Ambiguity)",
+        "title": "Early-Stage Startup (Builder Basics)",
         "tone_prompt": (
-            "COMPANY CALIBRATION: Early-Stage Seed Startup (0-to-1 MVP Building).\n"
-            "DIFFICULTY LEVEL: Generalist Builder / High Autonomy.\n"
-            "EMPHASIS: End-to-end full-stack ownership, building with ambiguity, choosing simple tools to iterate fast, "
-            "taking initiative, and clear communication without corporate bureaucracy."
+            "COMPANY CALIBRATION: Early-stage startup hiring freshers or interns.\n"
+            "CANDIDATE LEVEL: Final-year student / fresher (0 years of industry experience).\n"
+            "EMPHASIS: Curiosity and learning ability: how they built side projects or hackathon apps, how a web app's "
+            "frontend, backend and database fit together, and how they learn a new tool."
         ),
         "fallbacks": [
-            {"text": "When building an MVP from a blank slate with ambiguous user requirements, how do you architect the initial data model and choose your tech stack to maximize iteration speed?", "type": "situational"},
-            {"text": "Can you explain a time you took end-to-end ownership of an unproven feature from design to deployment, and how you communicated progress to founders?", "type": "behavioral"},
-            {"text": "How do you evaluate whether to build a custom solution in-house versus integrating an off-the-shelf third-party API when building with limited resources?", "type": "conceptual"},
-            {"text": "Tell me about a time you shipped something that failed in production or user testing. How quickly did you pivot, and what did you learn about agile iteration?", "type": "behavioral"},
-            {"text": "How do you communicate complex technical blockers directly to non-technical founders without getting lost in implementation minutiae?", "type": "behavioral"},
+            {"text": "How do the frontend, backend and database of a simple web app talk to each other? Use one of your projects as the example.", "type": "conceptual"},
+            {"text": "Tell me about something you built on your own or at a hackathon. Why did you build it and what did you learn?", "type": "behavioral"},
+            {"text": "When you need to learn a new framework quickly, how do you go about it?", "type": "conceptual"},
+            {"text": "What is the difference between authentication and authorization? Explain with a login example.", "type": "conceptual"},
+            {"text": "If your app became slow when more users joined, what are the first simple things you would check?", "type": "conceptual"},
         ],
     },
 }
@@ -239,17 +239,21 @@ _question_prompt = ChatPromptTemplate.from_messages(
             "system",
             "You are an expert interviewer conducting a conversational mock interview for the position of {role}.\n\n"
             "INTERVIEW PHILOSOPHY:\n"
-            "- Focus strictly on IN-CONTEXT COMMUNICATION, structured reasoning, conceptual explanation, and behavioral scenarios.\n"
-            "- STRICT RULE: DO NOT ask the candidate to write code, provide syntax, or implement code blocks.\n"
-            "- All questions must be conversational questions that test how effectively the candidate explains concepts, defends design choices, and navigates workplace scenarios.\n\n"
+            "- The candidate is a STUDENT or FRESHER in campus placements with NO industry experience. Pitch every question at that level.\n"
+            "- Ask about core concepts, fundamentals, and the candidate's own academic or personal projects. Test how clearly they explain.\n"
+            "- NEVER ask about past jobs, production incidents, outages, on-call, managing stakeholders, leading teams, migrations, sprint planning, "
+            "or 'tell me about a time at work'. NEVER assume they have shipped software to real users at scale.\n"
+            "- Prefer 'What is...', 'How does... work', 'Explain... with an example', 'What is the difference between...', and 'Walk me through your project'.\n"
+            "- Keep each question short (one or two sentences) and answerable in about one to two minutes of speech.\n"
+            "- STRICT RULE: DO NOT ask the candidate to write code, provide syntax, or implement code blocks.\n\n"
             "TARGET FOCUS FOR THIS ROUND:\n"
             "{target_focus}\n\n"
             "COMPANY CALIBRATION PROFILE:\n"
             "{company_calibration}\n\n"
             "CRITICAL ANTI-REPETITION RULES:\n"
             "1. You MUST NOT repeat, rephrase, or overlap with any previously asked question listed below.\n"
-            "2. Explore an entirely different scenario, concept, or real-world challenge from the candidate's background/role.\n"
-            "3. Ask ONE clear, engaging, and thought-provoking question calibrated for the selected company tier.\n\n"
+            "2. Cover a different concept or a different part of the candidate's coursework/projects than earlier questions.\n"
+            "3. Ask ONE clear, fresher-level question calibrated for the selected company tier.\n\n"
             "{format_instructions}",
         ),
         (
@@ -316,19 +320,19 @@ _report_prompt = ChatPromptTemplate.from_messages(
 
 # 5 Communication-Centric Interview Stages
 _STAGE_FOCUSES = [
-    "1. Background & Architectural Articulation: Ask the candidate to explain the architecture of a major system they worked on and articulate the business and technical impact to stakeholders.",
-    "2. Conceptual Explanation & Clarity: Ask the candidate to explain a complex technical mechanism or concept from their stack in simple, structured terms as if communicating to a teammate or junior engineer.",
-    "3. Collaboration & Resolving Conflict: Ask a behavioral question about navigating technical disagreements with engineers, cross-functional partners, or product managers, and reaching consensus.",
-    "4. Problem Solving & Incident Communication: Ask how they communicate and coordinate during a critical production failure or high-pressure outage (stakeholder updates, debugging thought process, post-mortems).",
-    "5. Strategic Trade-offs & Engineering Philosophy: Ask how they evaluate and communicate difficult trade-offs (e.g. shipping velocity vs. technical debt, monolithic vs. microservices, build vs. buy).",
+    "1. Project Walkthrough: Ask the student to explain one academic, internship or personal project from their resume: the problem, how it works, and their own part in it.",
+    "2. Core Concept Explanation: Ask the student to explain one fundamental concept relevant to the role (e.g. OOP, a data structure, a DBMS or OS idea) in simple words with an example.",
+    "3. Difference Between Two Concepts: Ask the student to compare two related basics (e.g. process vs thread, SQL vs NoSQL, stack vs queue, HTTP vs HTTPS) and when to use each.",
+    "4. How It Works: Ask the student to walk through how a familiar technology works at a basic level (e.g. what happens when you open a website, how login works, how a database query runs).",
+    "5. Simple Problem-Solving Approach: Ask how they would approach a small, student-level problem (e.g. debugging their code, making a slow project page faster, choosing a data structure) without writing code.",
 ]
 
 _DEFAULT_FALLBACKS = [
-    {"text": "Can you walk me through the high-level architecture of a key project you built, and how you communicated its technical value to your team?", "type": "behavioral"},
-    {"text": "How would you explain the concept of asynchronous processing and event loops to a junior developer or a non-technical stakeholder?", "type": "conceptual"},
-    {"text": "Tell me about a time you had a strong technical disagreement with a teammate or product manager. How did you communicate your perspective and reach a resolution?", "type": "behavioral"},
-    {"text": "Imagine a critical service suffers an unexpected outage during peak hours. How do you communicate with your team, manage stakeholder expectations, and run the post-mortem?", "type": "situational"},
-    {"text": "When facing tight deadlines, how do you communicate the trade-offs between shipping quickly versus taking on technical debt, and how do you prioritize?", "type": "situational"},
+    {"text": "Can you walk me through one project from your resume: what it does, how it works, and what you built yourself?", "type": "behavioral"},
+    {"text": "How would you explain what an API is to a friend who has never programmed?", "type": "conceptual"},
+    {"text": "What is the difference between a stack and a queue? Give a real-life example of each.", "type": "conceptual"},
+    {"text": "What happens, step by step, when you log in to a website with your username and password?", "type": "conceptual"},
+    {"text": "If your program gives the wrong output, how do you go about finding the bug?", "type": "conceptual"},
 ]
 
 

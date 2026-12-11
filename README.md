@@ -128,6 +128,14 @@ Every JAM v3 detector and score is checked against human labels. See **[EVALS.md
 
 ---
 
+## Voice Rounds, Readiness & 7-Day Coach
+
+- Technical, HR and Guesstimate rounds are voice-only over LiveKit, with a server-side STT agent (`interview-stt`, Sarvam by default via `IV_STT_PROVIDER`).
+- The dashboard's "N/4 rounds ready" is computed live from each round's latest score (JAM v3 rubric >= 80; others >= 75).
+- The 7-day roadmap uses the last `COACH_RECENT_SESSIONS` (default 5) completed sessions per round and reports how many it considered.
+
+Details: [docs/interview-rounds-and-coach.md](docs/interview-rounds-and-coach.md)
+
 ## 🐳 Docker Services Setup
 
 SpeakFlow relies on three core containerized services defined in `docker-compose.services.yml`:

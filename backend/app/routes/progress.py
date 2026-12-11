@@ -464,7 +464,17 @@ def get_placement_readiness(
         if s.analysis and s.analysis.clarity_score is not None
     ]
     peak_jam_score = max(jam_clarity_scores) if jam_clarity_scores else None
-    latest_jam_score = round(latest_jam.analysis.clarity_score, 1) if (latest_jam and latest_jam.analysis and latest_jam.analysis.clarity_score is not None) else None
+    # Prefer the JAM v3 rubric overall (jam_scores); fall back to legacy clarity score.
+    from app.services.coach.curriculum_agent import _jam_v3_scores
+
+    jam_v3 = _jam_v3_scores(db, [latest_jam.id]) if latest_jam else {}
+    latest_jam_v3_overall = (jam_v3.get(latest_jam.id) or {}).get("overall") if latest_jam else None
+    if latest_jam_v3_overall is not None:
+        latest_jam_score = round(float(latest_jam_v3_overall), 1)
+        jam_score_label = "JAM v3 Rubric"
+    else:
+        latest_jam_score = round(latest_jam.analysis.clarity_score, 1) if (latest_jam and latest_jam.analysis and latest_jam.analysis.clarity_score is not None) else None
+        jam_score_label = "Clarity & Delivery"
     is_jam_ready = bool(latest_jam_score and latest_jam_score >= 80)
 
     jam_card = {
@@ -477,7 +487,7 @@ def get_placement_readiness(
         "latest_session_id": latest_jam.id if latest_jam else None,
         "status": "ready" if is_jam_ready else ("in_progress" if latest_jam else "not_attempted"),
         "primary_metric": {
-            "label": "Clarity & Delivery",
+            "label": jam_score_label,
             "value": latest_jam_score,
             "unit": "/100",
         },
@@ -622,7 +632,7 @@ def get_placement_readiness(
         "completed_count": len(guesstimate_completed),
         "latest_attempt_at": latest_guess.created_at.isoformat() if latest_guess else None,
         "latest_session_id": latest_guess.id if latest_guess else None,
-        "status": "ready" if is_guess_ready else ("developing" if latest_guess else ("in_progress" if guesstimate_sessions else "not_attempted")),
+        "status": "ready" if is_guess_ready else ("in_progress" if (latest_guess or guesstimate_sessions) else "not_attempted"),
         "primary_metric": {
             "label": "MECE Framework",
             "value": round(float(latest_guess_score), 1) if latest_guess_score is not None else None,

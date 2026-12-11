@@ -178,7 +178,7 @@ def test_standards_measures_and_ssi4_tables():
 
 
 def test_relevance_embedding_similarity_scores_topic_match():
-    import torch
+    torch = pytest.importorskip("torch")  # CI installs requirements-ci.txt, which has no torch
     from app.jam_v3 import relevance as R
     vocab = {"jobs": 0, "students": 1, "smoking": 2, "weather": 3}
 
